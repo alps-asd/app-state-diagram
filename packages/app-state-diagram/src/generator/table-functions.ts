@@ -38,7 +38,7 @@ export function escapeHtml(text: string | undefined | null): string {
 function createMetaItem(
   label: string,
   value: string,
-  cssClass = '',
+  cssClass: string,
   url = '',
   title = ''
 ): string {
@@ -245,7 +245,6 @@ export function flattenDescriptors(alpsData: AlpsDocument): AlpsDescriptor[] {
   const map: Record<string, AlpsDescriptor> = {};
 
   function collect(descs: AlpsDescriptor[]) {
-    if (!descs) return;
     for (const d of descs) {
       if (d.id) {
         map[d.id] = { ...d, type: d.type || 'semantic' };
@@ -297,7 +296,7 @@ function compareGroups(a: string, b: string): number {
     const known = FACET_ORDER.indexOf(prefix);
     return known >= 0 ? known : FACET_ORDER.length;
   };
-  return rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0);
+  return rank(a) - rank(b) || (a < b ? -1 : 1);
 }
 
 /**
