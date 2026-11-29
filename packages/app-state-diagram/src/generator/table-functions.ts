@@ -286,20 +286,21 @@ export function getDescriptorIdsByTag(descriptors: AlpsDescriptor[], tag: string
 }
 
 const FACET_ORDER = ['actor', 'flow', 'feature', 'src', 'page'];
-const UNPREFIXED_FACET = 'domain';
+const UNPREFIXED_LABEL = 'domain';
 
-function facetOf(tag: string): string {
+// Empty string stands for tags without a dash, so a real `domain-` prefix stays its own group.
+function prefixOf(tag: string): string {
   const dash = tag.indexOf('-');
-  return dash > 0 ? tag.slice(0, dash) : UNPREFIXED_FACET;
+  return dash > 0 ? tag.slice(0, dash) : '';
 }
 
-function compareFacets(a: string, b: string): number {
-  const rank = (facet: string): number => {
-    if (facet === UNPREFIXED_FACET) return FACET_ORDER.length + 1;
-    const known = FACET_ORDER.indexOf(facet);
+function compareGroups(a: string, b: string): number {
+  const rank = (prefix: string): number => {
+    if (prefix === '') return FACET_ORDER.length + 1;
+    const known = FACET_ORDER.indexOf(prefix);
     return known >= 0 ? known : FACET_ORDER.length;
   };
-  return rank(a) - rank(b) || a.localeCompare(b);
+  return rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0);
 }
 
 /**
@@ -310,19 +311,20 @@ export function generateTagSelector(tags: string[]): string {
 
   const groups = new Map<string, string[]>();
   for (const tag of [...tags].sort()) {
-    const facet = facetOf(tag);
-    groups.set(facet, [...(groups.get(facet) ?? []), tag]);
+    const prefix = prefixOf(tag);
+    groups.set(prefix, [...(groups.get(prefix) ?? []), tag]);
   }
 
-  const lines = [...groups.keys()].sort(compareFacets).map(facet => {
-    const options = groups.get(facet)!.map(tag => {
+  const lines = [...groups.keys()].sort(compareGroups).map(prefix => {
+    const label = escapeHtml(prefix || UNPREFIXED_LABEL);
+    const options = groups.get(prefix)!.map(tag => {
       const safeTag = escapeHtml(tag);
       return `<span class="selector-option">
             <input type="checkbox" id="tag-${safeTag}" class="tag-trigger-checkbox" data-tag="${safeTag}" name="tag-${safeTag}">
             <label for="tag-${safeTag}"> ${safeTag}</label>
         </span>`;
     }).join('');
-    return `<div class="tag-group" data-facet="${escapeHtml(facet)}"><span class="tag-group-label">${escapeHtml(facet)}</span><span class="tag-group-tags">${options}</span></div>`;
+    return `<div class="tag-group" data-facet="${label}"><span class="tag-group-label">${label}</span><span class="tag-group-tags">${options}</span></div>`;
   }).join('\n');
 
   return `<span class="selector-label">Tags:</span><div class="tag-groups">

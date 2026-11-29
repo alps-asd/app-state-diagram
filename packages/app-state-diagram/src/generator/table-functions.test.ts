@@ -45,4 +45,16 @@ describe('generateTagSelector', () => {
 
     expect(html).toContain('<span class="tag-group-label">actor</span>');
   });
+
+  it('keeps a real domain- prefix apart from tags without a dash and sorts prefixes by code unit', () => {
+    const html = generateTagSelector(['catalog', 'domain-x', 'Zeta-a', 'beta-a', 'actor-a']);
+
+    expect(groupsOf(html)).toEqual([
+      { facet: 'actor', tags: ['actor-a'] },
+      { facet: 'Zeta', tags: ['Zeta-a'] },
+      { facet: 'beta', tags: ['beta-a'] },
+      { facet: 'domain', tags: ['domain-x'] },
+      { facet: 'domain', tags: ['catalog'] },
+    ]);
+  });
 });
