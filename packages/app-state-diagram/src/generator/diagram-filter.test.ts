@@ -7,12 +7,13 @@ const profile: AlpsDocument = {
       { id: 'name', title: 'Name' },
       { id: 'query', title: 'Search query' },
       { id: 'secret', title: 'Unrelated data' },
-      { id: 'Home', descriptor: [{ href: '#goList' }, { href: '#goAdmin' }, { href: '#name' }] },
+      { id: 'Home', descriptor: [{ href: '#goList' }, { href: '#goAdmin' }, { href: '#name' }, { id: 'nick', title: 'Nickname' }, { rel: 'ignored' }] },
       { id: 'List', descriptor: [{ href: '#goHome' }, { href: '#doSearch' }] },
-      { id: 'Admin', descriptor: [{ href: '#goHome' }] },
+      { id: 'Admin', descriptor: [{ id: 'goHome' }] },
       { id: 'goList', type: 'safe', rt: '#List', tag: 'flow-browse' },
       { id: 'goAdmin', type: 'safe', rt: '#Admin' },
       { id: 'goHome', type: 'safe', rt: '#Home' },
+      { type: 'safe', rt: '#Home' },
       { id: 'doSearch', type: 'safe', rt: '#List', tag: 'flow-browse', descriptor: [{ href: '#query' }] },
     ],
   },
@@ -38,6 +39,17 @@ describe('collectVisibleDiagram', () => {
     expect(diagram.transitionEntries.map(e => e.trans.id)).toEqual(['goList', 'goHome', 'doSearch']);
   });
 
+  it('keeps a filtered state on its own when none of its transitions connect two kept states', () => {
+    const diagram = collectVisibleDiagram(profile, new Set(['Admin']))!;
+
+    expect(diagram.states.map(s => s.id)).toEqual(['Admin']);
+    expect(diagram.transitionEntries).toEqual([]);
+  });
+
+  it('draws nothing for a profile without descriptors', () => {
+    expect(collectVisibleDiagram({ alps: {} }, null)).toEqual({ states: [], transitionEntries: [] });
+  });
+
   it('returns null when the filter matches nothing drawn', () => {
     expect(collectVisibleDiagram(profile, new Set(['secret']))).toBeNull();
   });
@@ -46,7 +58,7 @@ describe('collectVisibleDiagram', () => {
 describe('collectStoryDescriptorIds', () => {
   it('lists shown states and transitions with their parameters and data', () => {
     expect(storyIds(['goList', 'doSearch'])).toEqual([
-      'Home', 'List', 'doSearch', 'goHome', 'goList', 'name', 'query',
+      'Home', 'List', 'doSearch', 'goHome', 'goList', 'name', 'nick', 'query',
     ]);
   });
 

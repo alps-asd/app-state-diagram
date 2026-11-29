@@ -70,8 +70,8 @@ export function collectVisibleDiagram(
 
   const visibleNodeIds = new Set<string>();
   diagramNodes.forEach(node => {
-    if (node.id && filterIds.has(node.id)) {
-      visibleNodeIds.add(node.id);
+    if (filterIds.has(node.id as string)) {
+      visibleNodeIds.add(node.id as string);
     }
   });
   transitionEntries.forEach(entry => {
@@ -134,9 +134,9 @@ export function collectStoryDescriptorIds(
     (descriptor.descriptor || []).forEach(child => {
       const childId = child.href ? child.href.replace('#', '') : child.id;
       const resolved = childId ? byId[childId] : undefined;
-      if (!resolved || !resolved.id) return;
-      const isDiagramPart = Boolean(resolved.type && resolved.rt) || stateIds.has(resolved.id);
-      if (isDiagramPart && !shown.has(resolved.id)) return;
+      if (!resolved) return;
+      const isDiagramPart = Boolean(resolved.type && resolved.rt) || stateIds.has(resolved.id as string);
+      if (isDiagramPart && !shown.has(resolved.id as string)) return;
       visit(resolved);
     });
   };
