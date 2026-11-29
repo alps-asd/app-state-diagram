@@ -139,3 +139,10 @@ The MCP server consumes the vocabulary file:
 - **`alps_tags`** lists the tags in use, grouped by facet with usage counts;
   given `vocabulary`, each tag is joined with its definition (`defined`,
   `title`).
+
+`asd` reads the vocabulary at generation time when it is a local file
+reachable from the profile's directory. In the generated HTML, selecting
+exactly one `flow-*` tag shows that flow's title (the `<dt>` text), its
+description, and its goal and evidence above the diagram. `?title=` and
+`?doc=` in the page URL replace or add a heading for any view; both are
+shown as plain text.

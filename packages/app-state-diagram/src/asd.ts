@@ -13,6 +13,7 @@ import { generateDot } from './generator/dot-generator';
 import { generateMermaid } from './generator/mermaid-generator';
 import { dotToSvg, dotToSvgHighQuality } from './generator/svg-generator';
 import { generateHtml } from './generator/html-generator';
+import { loadFlowDocs } from './generator/flow-vocabulary';
 import { FileResolver } from './resolver/file-resolver';
 import { inlineExternalDocs } from './resolver/doc-inliner';
 import { startWatch } from './watch';
@@ -169,7 +170,7 @@ Options:
       } else {
         // HTML: output standalone documentation
         const svgContent = await dotToSvg(dotContent);
-        output = generateHtml(document, svgContent, sourceContent, options.theme, Boolean(options['3d']));
+        output = generateHtml(document, svgContent, sourceContent, options.theme, Boolean(options['3d']), loadFlowDocs(document, basePath));
         outputExt = '.html';
       }
 

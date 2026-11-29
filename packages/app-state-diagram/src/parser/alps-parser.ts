@@ -34,12 +34,19 @@ export interface AlpsLink {
   title?: string;
 }
 
+export interface AlpsExt {
+  id?: string;
+  href?: string;
+  value?: string;
+}
+
 export interface AlpsDocument {
   alps: {
     title?: string;
     doc?: string | AlpsDoc;
     descriptor?: AlpsDescriptor[];
     link?: AlpsLink | AlpsLink[];
+    ext?: AlpsExt[];
   };
 }
 

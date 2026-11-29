@@ -1,5 +1,6 @@
 import { generateHtml } from './html-generator';
 import { AlpsDocument } from '../parser/alps-parser';
+import { FlowDocs, renderStoryHeading, resolveStoryHeading } from './story-heading';
 
 const doc: AlpsDocument = {
   alps: {
@@ -129,5 +130,41 @@ describe('generateHtml descriptor table', () => {
     expect(html).toContain('function collectVisibleDiagram(');
     expect(html).toContain('function collectStoryDescriptorIds(');
     expect(html).toContain('function findSourceStatesForTransition(');
+  });
+});
+
+describe('generateHtml story heading', () => {
+  const flowDocs: FlowDocs = {
+    'flow-buy': { title: 'Buy', description: 'A customer orders.', goal: 'Order recorded.', evidence: 'Number shown.' },
+  };
+  const tagged: AlpsDocument = {
+    alps: { title: 'Shop', descriptor: [{ id: 'Home', tag: 'flow-buy' }, { id: 'go', type: 'safe', rt: '#Home' }] },
+  };
+
+  it('has a hidden heading section above the diagram', () => {
+    const html = generateHtml(tagged, '<svg></svg>', '', 'botanical', false, flowDocs);
+
+    expect(html.indexOf('<section id="story-heading" hidden>')).toBeGreaterThan(-1);
+    expect(html.indexOf('id="story-heading"')).toBeLessThan(html.indexOf('id="svg-container"'));
+  });
+
+  it('embeds the vocabulary flows and the functions that resolve and render the heading', () => {
+    const html = generateHtml(tagged, '<svg></svg>', '', 'botanical', false, flowDocs);
+
+    expect(html).toContain(`const flowDocs = ${JSON.stringify(flowDocs)};`);
+    expect(html).toContain(resolveStoryHeading.toString());
+    expect(html).toContain(renderStoryHeading.toString());
+  });
+
+  it('cannot be broken out of its script by vocabulary text', () => {
+    const evil: FlowDocs = { 'flow-buy': { title: '</script><script>alert(1)</script>', description: '', goal: '', evidence: '' } };
+    const html = generateHtml(tagged, '<svg></svg>', '', 'botanical', false, evil);
+
+    expect(html).not.toContain('<script>alert(1)</script>');
+    expect(html).toContain('\\u003c/script\\u003e');
+  });
+
+  it('defaults to no flows', () => {
+    expect(generateHtml(tagged, '<svg></svg>', '')).toContain('const flowDocs = {};');
   });
 });

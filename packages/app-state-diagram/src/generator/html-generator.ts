@@ -19,6 +19,7 @@ import {
 } from './table-functions';
 import { asd3dStyles, asd3dOverlay, asd3dScript } from './html-generator-3d';
 import { findSourceStatesForTransition, collectVisibleDiagram, collectStoryDescriptorIds } from './diagram-filter';
+import { resolveStoryHeading, renderStoryHeading, type FlowDocs } from './story-heading';
 
 /**
  * Escape JSON for safe embedding in <script> tags
@@ -38,7 +39,8 @@ export function generateHtml(
   svgContent: string,
   originalContent: string,
   theme = 'botanical',
-  enable3d = false
+  enable3d = false,
+  flowDocs: FlowDocs = {}
 ): string {
   // Create relationship data for highlighting
   const relationships = buildRelationshipMap(alpsData);
@@ -160,6 +162,10 @@ td a:hover{text-decoration:underline;}
 .tag-group-label{color:#57606a;font-size:0.9em;}
 .tag-only-row{margin-left:var(--label-column);padding-top:8px;border-top:1px solid #d0d7de;}
 .tag-only-checkbox{margin-right:3px;}
+#story-heading{margin:20px 0;}
+#story-heading h2{margin-top:0;}
+#story-goal::before{content:"Goal: ";font-weight:600;}
+#story-evidence::before{content:"Evidence: ";font-weight:600;}
 #descriptor-table > summary{cursor:pointer;font-size:1.5em;font-weight:600;line-height:1.25;margin:24px 0 16px;padding-bottom:0.3em;border-bottom:1px solid #eaecef;}
 /* Meta container for def, rt, tag */
 .meta-container{display:flex;flex-direction:column;gap:4px;}
@@ -308,6 +314,12 @@ document.addEventListener('DOMContentLoaded', function() {
 <div class="markdown-body">
 <h1>${safeAlpsTitle}</h1>
 <p>${safeAlpsDoc}</p>
+<section id="story-heading" hidden>
+<h2 id="story-title"></h2>
+<p id="story-description"></p>
+<p id="story-goal"></p>
+<p id="story-evidence"></p>
+</section>
 <div id="svg-container"><div id="svg-graph">${svgContent}</div></div>
 <div class="legend">
     <div class="legend-item" title="Semantic"><span class="legend-icon semantic"></span> Semantic</div>
@@ -341,6 +353,7 @@ ${enable3d ? asd3dOverlay(alpsTitle) : ''}
 <script>
 // Tag filtering
 const tagDescriptorMap = ${escapeJsonForScript(tagDescriptorMap)};
+const flowDocs = ${escapeJsonForScript(flowDocs)};
 let isApplyingUrlState = false;
 let hasExplicitSizeMode = false;
 let currentDescriptorHash = '';
@@ -376,6 +389,18 @@ const getSelectedTags = () => {
         .filter(Boolean);
 };
 
+let headingOverride = { title: '', doc: '' };
+
+function updateStoryHeading() {
+    renderStoryHeading({
+        root: document.getElementById('story-heading'),
+        title: document.getElementById('story-title'),
+        description: document.getElementById('story-description'),
+        goal: document.getElementById('story-goal'),
+        evidence: document.getElementById('story-evidence')
+    }, resolveStoryHeading(flowDocs, getSelectedTags(), headingOverride.title, headingOverride.doc));
+}
+
 const readUrlState = () => {
     const params = new URLSearchParams(window.location.search);
     return {
@@ -384,6 +409,8 @@ const readUrlState = () => {
         label: params.get('label') === 'title' ? 'title' : 'id',
         size: normalizeSizeMode(params.get('size')),
         ${enable3d ? `mode: params.get('mode') === '3d' ? '3d' : '',` : `mode: '',`}
+        title: params.get('title') || '',
+        doc: params.get('doc') || '',
         hash: getCurrentHash()
     };
 };
@@ -501,6 +528,7 @@ const setupTagTrigger = () => {
         checkbox.addEventListener('change', async function() {
             const wasTagOnlyMode = Boolean(document.getElementById('tag-only-mode')?.checked);
             updateTagOnlyControl();
+            updateStoryHeading();
             if (wasTagOnlyMode || isTagOnlyMode()) {
                 await regenerateSvg(getCurrentLabelMode());
             } else {
@@ -564,6 +592,10 @@ ${findSourceStatesForTransition.toString()}
 ${collectVisibleDiagram.toString()}
 
 ${collectStoryDescriptorIds.toString()}
+
+${resolveStoryHeading.toString()}
+
+${renderStoryHeading.toString()}
 
 function generateDotFromDiagram(diagram, labelMode) {
     const visibleStates = diagram.states;
@@ -804,6 +836,7 @@ async function applyUrlState(state) {
         const nextState = state || readUrlState();
         const selectedTags = Array.isArray(nextState.tag) ? nextState.tag : [];
         currentDescriptorHash = nextState.hash || '';
+        headingOverride = { title: nextState.title || '', doc: nextState.doc || '' };
         const wasTagOnlyMode = isTagOnlyMode();
 
         document.querySelectorAll('.tag-trigger-checkbox').forEach(checkbox => {
@@ -815,6 +848,7 @@ async function applyUrlState(state) {
         if (tagOnlyCheckbox) {
             tagOnlyCheckbox.checked = Boolean(nextState.tagOnly && selectedTags.length > 0);
         }
+        updateStoryHeading();
 
         if (nextState.size) {
             applySizeMode(nextState.size, true);
