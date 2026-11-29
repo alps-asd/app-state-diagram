@@ -61,7 +61,7 @@ function createMetaItem(
     valueHtml = `<a href="${url}"${targetBlank}>${escapeHtml(displayValue)}</a>`;
   }
 
-  if (value && value.length > 140) {
+  if (value.length > 140) {
     attrs.push(`data-full="${escapeHtml(value)}"`);
   }
 
@@ -77,7 +77,7 @@ function createMetaItem(
 /**
  * Get descriptor property value as HTML
  */
-function getDescriptorPropValue(key: string, descriptor: AlpsDescriptor): string {
+function getDescriptorPropValue(key: 'def' | 'rel' | 'rt' | 'doc', descriptor: AlpsDescriptor): string {
   const value = (descriptor as any)[key];
   if (!value) return '';
 
@@ -102,9 +102,6 @@ function getDescriptorPropValue(key: string, descriptor: AlpsDescriptor): string
       }
       return createMetaItem('doc', docText, 'doc-tag');
     }
-
-    default:
-      return createMetaItem(key, value);
   }
 }
 
