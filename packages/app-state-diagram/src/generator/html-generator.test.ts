@@ -113,3 +113,21 @@ describe('generateHtml header', () => {
     expect(page({}, undefined, true)).toContain('ASD3D_THEME = "botanical"');
   });
 });
+
+describe('generateHtml descriptor table', () => {
+  it('wraps the Semantic Descriptors table in an open details element', () => {
+    const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
+
+    expect(html).toContain('<details id="descriptor-table" open>');
+    expect(html).toContain('<summary>Semantic Descriptors</summary>');
+    expect(html).toContain('</table>\n</details>');
+  });
+
+  it('embeds the diagram filter functions the page calls', () => {
+    const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
+
+    expect(html).toContain('function collectVisibleDiagram(');
+    expect(html).toContain('function collectStoryDescriptorIds(');
+    expect(html).toContain('function findSourceStatesForTransition(');
+  });
+});

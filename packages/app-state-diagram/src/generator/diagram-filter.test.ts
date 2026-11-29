@@ -1,0 +1,64 @@
+import { collectStoryDescriptorIds, collectVisibleDiagram } from './diagram-filter';
+import { AlpsDocument } from '../parser/alps-parser';
+
+const profile: AlpsDocument = {
+  alps: {
+    descriptor: [
+      { id: 'name', title: 'Name' },
+      { id: 'query', title: 'Search query' },
+      { id: 'secret', title: 'Unrelated data' },
+      { id: 'Home', descriptor: [{ href: '#goList' }, { href: '#goAdmin' }, { href: '#name' }] },
+      { id: 'List', descriptor: [{ href: '#goHome' }, { href: '#doSearch' }] },
+      { id: 'Admin', descriptor: [{ href: '#goHome' }] },
+      { id: 'goList', type: 'safe', rt: '#List', tag: 'flow-browse' },
+      { id: 'goAdmin', type: 'safe', rt: '#Admin' },
+      { id: 'goHome', type: 'safe', rt: '#Home' },
+      { id: 'doSearch', type: 'safe', rt: '#List', tag: 'flow-browse', descriptor: [{ href: '#query' }] },
+    ],
+  },
+};
+
+const storyIds = (filter: string[] | null): string[] => {
+  const diagram = collectVisibleDiagram(profile, filter && new Set(filter));
+  return [...collectStoryDescriptorIds(profile, diagram)].sort();
+};
+
+describe('collectVisibleDiagram', () => {
+  it('shows every state and transition without a filter', () => {
+    const diagram = collectVisibleDiagram(profile, null)!;
+
+    expect(diagram.states.map(s => s.id)).toEqual(['Home', 'List', 'Admin']);
+    expect(diagram.transitionEntries).toHaveLength(4);
+  });
+
+  it('keeps the filtered transitions and the states they connect', () => {
+    const diagram = collectVisibleDiagram(profile, new Set(['goList', 'doSearch']))!;
+
+    expect(diagram.states.map(s => s.id)).toEqual(['Home', 'List']);
+    expect(diagram.transitionEntries.map(e => e.trans.id)).toEqual(['goList', 'goHome', 'doSearch']);
+  });
+
+  it('returns null when the filter matches nothing drawn', () => {
+    expect(collectVisibleDiagram(profile, new Set(['secret']))).toBeNull();
+  });
+});
+
+describe('collectStoryDescriptorIds', () => {
+  it('lists shown states and transitions with their parameters and data', () => {
+    expect(storyIds(['goList', 'doSearch'])).toEqual([
+      'Home', 'List', 'doSearch', 'goHome', 'goList', 'name', 'query',
+    ]);
+  });
+
+  it('leaves out transitions and states that a shown state only lists', () => {
+    const ids = storyIds(['goList', 'doSearch']);
+
+    expect(ids).not.toContain('goAdmin');
+    expect(ids).not.toContain('Admin');
+    expect(ids).not.toContain('secret');
+  });
+
+  it('is empty when nothing is shown', () => {
+    expect(storyIds(['secret'])).toEqual([]);
+  });
+});

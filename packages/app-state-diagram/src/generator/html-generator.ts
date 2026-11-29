@@ -18,6 +18,7 @@ import {
   escapeHtml,
 } from './table-functions';
 import { asd3dStyles, asd3dOverlay, asd3dScript } from './html-generator-3d';
+import { findSourceStatesForTransition, collectVisibleDiagram, collectStoryDescriptorIds } from './diagram-filter';
 
 /**
  * Escape JSON for safe embedding in <script> tags
@@ -159,6 +160,7 @@ td a:hover{text-decoration:underline;}
 .tag-group-label{color:#57606a;font-size:0.9em;}
 .tag-only-row{margin-left:var(--label-column);padding-top:8px;border-top:1px solid #d0d7de;}
 .tag-only-checkbox{margin-right:3px;}
+#descriptor-table > summary{cursor:pointer;font-size:1.5em;font-weight:600;line-height:1.25;margin:24px 0 16px;padding-bottom:0.3em;border-bottom:1px solid #eaecef;}
 /* Meta container for def, rt, tag */
 .meta-container{display:flex;flex-direction:column;gap:4px;}
 .meta-container br{display:none;}
@@ -182,6 +184,8 @@ window.alpsRelationships = ${escapeJsonForScript(relationships)};
 function scrollToDescriptor(id) {
     const targetRow = document.getElementById('descriptor-' + id);
     if (targetRow) {
+        const details = targetRow.closest('details');
+        if (details) details.open = true;
         targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
         targetRow.style.backgroundColor = '#ffffd0';
         setTimeout(() => {
@@ -555,23 +559,15 @@ function escapeDotLabel(label) {
         .replace(/"/g, '\\\\"');
 }
 
-function generateDotFromAlps(data, labelMode, filterIds = null) {
-    const descriptors = data.alps?.descriptor || [];
-    const transitions = descriptors.filter(d => d.type && d.rt);
-    const rtTargets = new Set(transitions.map(t => t.rt.replace('#', '')));
-    const states = descriptors.filter(d => d.id && rtTargets.has(d.id));
-    const transitionEntries = transitions
-        .filter(trans => trans.id && trans.rt)
-        .map(trans => ({
-            trans,
-            targetState: trans.rt.replace('#', ''),
-            sourceStates: findSourceStatesForTransition(trans.id, descriptors)
-        }));
-    const diagramNodeIds = new Set(rtTargets);
-    transitionEntries.forEach(entry => {
-        entry.sourceStates.forEach(sourceState => diagramNodeIds.add(sourceState));
-    });
-    const diagramNodes = descriptors.filter(d => d.id && diagramNodeIds.has(d.id));
+${findSourceStatesForTransition.toString()}
+
+${collectVisibleDiagram.toString()}
+
+${collectStoryDescriptorIds.toString()}
+
+function generateDotFromDiagram(diagram, labelMode) {
+    const visibleStates = diagram.states;
+    const visibleTransitionEntries = diagram.transitionEntries;
 
     const getLabel = (descriptor) => {
         if (labelMode === 'title') {
@@ -579,38 +575,6 @@ function generateDotFromAlps(data, labelMode, filterIds = null) {
         }
         return descriptor.id;
     };
-
-    let visibleStates = states;
-    let visibleTransitionEntries = transitionEntries;
-
-    if (filterIds && filterIds.size > 0) {
-        const visibleNodeIds = new Set();
-        diagramNodes.forEach(node => {
-            if (node.id && filterIds.has(node.id)) {
-                visibleNodeIds.add(node.id);
-            }
-        });
-        transitionEntries.forEach(entry => {
-            if (filterIds.has(entry.trans.id)) {
-                visibleNodeIds.add(entry.targetState);
-                entry.sourceStates.forEach(sourceState => visibleNodeIds.add(sourceState));
-            }
-        });
-
-        visibleStates = diagramNodes.filter(node => node.id && visibleNodeIds.has(node.id));
-        visibleTransitionEntries = transitionEntries
-            .map(entry => ({
-                ...entry,
-                sourceStates: entry.sourceStates.filter(sourceState =>
-                    visibleNodeIds.has(sourceState) && visibleNodeIds.has(entry.targetState)
-                )
-            }))
-            .filter(entry => entry.sourceStates.length > 0);
-
-        if (visibleStates.length === 0 && visibleTransitionEntries.length === 0) {
-            return '';
-        }
-    }
 
     let dot = 'digraph application_state_diagram {\\n' +
         '    graph [labelloc="t"; fontname="Helvetica"];\\n' +
@@ -680,22 +644,6 @@ function generateDotFromAlps(data, labelMode, filterIds = null) {
     return dot;
 }
 
-function findSourceStatesForTransition(transitionId, descriptors) {
-    const sources = [];
-    descriptors.forEach(d => {
-        if (d.descriptor && Array.isArray(d.descriptor)) {
-            const hasTransition = d.descriptor.some(child => {
-                const childId = child.href ? child.href.replace('#', '') : child.id;
-                return childId === transitionId;
-            });
-            if (hasTransition && d.id) {
-                sources.push(d.id);
-            }
-        }
-    });
-    return sources;
-}
-
 function getTransitionColor(type) {
     switch (type) {
         case 'safe': return '#00A86B';
@@ -721,18 +669,34 @@ function escapeHtmlAttr(s) {
     return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+const descriptorTable = document.getElementById('descriptor-table');
+let isStoryView = false;
+
+function syncDescriptorTable(diagram) {
+    const storyView = isTagOnlyMode();
+    const storyIds = storyView ? collectStoryDescriptorIds(window.alpsData, diagram) : null;
+    document.querySelectorAll('tr[id^="descriptor-"]').forEach(row => {
+        row.hidden = Boolean(storyIds) && !storyIds.has(row.id.substring('descriptor-'.length));
+    });
+    if (descriptorTable && storyView !== isStoryView) {
+        descriptorTable.open = !storyView;
+    }
+    isStoryView = storyView;
+}
+
 async function regenerateSvg(labelMode) {
     const svgGraph = document.getElementById('svg-graph');
     svgGraph.innerHTML = '<p>Regenerating diagram...</p>';
 
     try {
-        const dotContent = generateDotFromAlps(window.alpsData, labelMode, isTagOnlyMode() ? getSelectedDescriptorIds() : null);
-        if (!dotContent) {
+        const diagram = collectVisibleDiagram(window.alpsData, isTagOnlyMode() ? getSelectedDescriptorIds() : null);
+        syncDescriptorTable(diagram);
+        if (!diagram) {
             svgGraph.innerHTML = '<p class="empty-diagram-message">No diagram nodes match the selected tags.</p>';
             return;
         }
         const vizInstance = await Viz.instance();
-        const svgString = vizInstance.renderString(dotContent, { format: 'svg' });
+        const svgString = vizInstance.renderString(generateDotFromDiagram(diagram, labelMode), { format: 'svg' });
         svgGraph.innerHTML = svgString;
         setupSvgEventHandlers();
         applySelectedTagsToDiagram();
