@@ -46,7 +46,8 @@ program
   .option('-o, --output <file>', 'Output file (default: <input>.html)')
   .option('--label <mode>', 'Label mode: id or title')
   .option('--theme <name>', '3D browse-mode theme: botanical (default) or cosmos')
-  .option('--3d', 'Embed 3D browse mode in the generated HTML (opt-in)')
+  .option('--3d', 'Accepted for compatibility; has no effect (3D is embedded by default)')
+  .option('--no-3d', 'Leave 3D browse mode out of the HTML (it loads libraries from a CDN when opened)')
   .option('--validate', 'Validate ALPS profile')
   .option('-w, --watch', 'Watch mode with live reload (requires Chrome with --remote-debugging-port=9222)')
   .option('--port <port>', 'CDP port for watch mode (default: 9222)', '9222')
@@ -62,6 +63,7 @@ Options:
   -o, --output <file>     Output file (default: <input>.html)
   --port <port>           CDP port for watch mode (default: 9222)
   --label <mode>          Label mode: id or title
+  --no-3d                 Leave 3D browse mode out of the HTML
   --validate              Validate ALPS profile
   -v, --version           Show version information
   -h, --help              Show this help message
@@ -170,7 +172,7 @@ Options:
       } else {
         // HTML: output standalone documentation
         const svgContent = await dotToSvg(dotContent);
-        output = generateHtml(document, svgContent, sourceContent, options.theme, Boolean(options['3d']), loadFlowDocs(document, basePath));
+        output = generateHtml(document, svgContent, sourceContent, options.theme, options['3d'] !== false, loadFlowDocs(document, basePath));
         outputExt = '.html';
       }
 
