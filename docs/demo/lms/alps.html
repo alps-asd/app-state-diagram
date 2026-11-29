@@ -74,7 +74,13 @@ td a:hover{text-decoration:underline;}
 .selector-option{margin-right:15px;display:inline-block;cursor:pointer;}
 .selector-option label{cursor:pointer;}
 .tag-trigger-checkbox{margin-right:3px;}
-.tag-only-option{border-left:1px solid #d0d7de;padding-left:12px;margin-left:4px;}
+.tag-selector-row{display:flex;align-items:flex-start;}
+.tag-groups{flex:1;}
+.tag-group{display:flex;align-items:baseline;margin-bottom:4px;}
+.tag-group:last-child{margin-bottom:0;}
+.tag-group-label{flex:0 0 88px;color:#57606a;font-size:0.9em;}
+.tag-group-tags{flex:1;}
+.tag-only-row{margin-left:144px;padding-top:8px;border-top:1px solid #d0d7de;}
 .tag-only-checkbox{margin-right:3px;}
 /* Meta container for def, rt, tag */
 .meta-container{display:flex;flex-direction:column;gap:4px;}
@@ -2783,7 +2789,36 @@ document.addEventListener('DOMContentLoaded', function() {
         <span class="selector-option"><input type="radio" name="sizeMode" value="half"><label> Compact</label></span>
         <span class="selector-option"><input type="radio" name="sizeMode" value="fit"><label> Fit to width</label></span>
     </div>
-    <div class="selector-row"><span class="selector-label">Tags:</span><span class="selector-option">
+    <div class="selector-row tag-selector-row"><span class="selector-label">Tags:</span><div class="tag-groups">
+<div class="tag-group" data-facet="admin"><span class="tag-group-label">admin</span><span class="tag-group-tags"><span class="selector-option">
+            <input type="checkbox" id="tag-admin-tools" class="tag-trigger-checkbox" data-tag="admin-tools" name="tag-admin-tools">
+            <label for="tag-admin-tools"> admin-tools</label>
+        </span></span></div>
+<div class="tag-group" data-facet="content"><span class="tag-group-label">content</span><span class="tag-group-tags"><span class="selector-option">
+            <input type="checkbox" id="tag-content-creation" class="tag-trigger-checkbox" data-tag="content-creation" name="tag-content-creation">
+            <label for="tag-content-creation"> content-creation</label>
+        </span></span></div>
+<div class="tag-group" data-facet="course"><span class="tag-group-label">course</span><span class="tag-group-tags"><span class="selector-option">
+            <input type="checkbox" id="tag-course-management" class="tag-trigger-checkbox" data-tag="course-management" name="tag-course-management">
+            <label for="tag-course-management"> course-management</label>
+        </span></span></div>
+<div class="tag-group" data-facet="instructor"><span class="tag-group-label">instructor</span><span class="tag-group-tags"><span class="selector-option">
+            <input type="checkbox" id="tag-instructor-tools" class="tag-trigger-checkbox" data-tag="instructor-tools" name="tag-instructor-tools">
+            <label for="tag-instructor-tools"> instructor-tools</label>
+        </span></span></div>
+<div class="tag-group" data-facet="mobile"><span class="tag-group-label">mobile</span><span class="tag-group-tags"><span class="selector-option">
+            <input type="checkbox" id="tag-mobile-access" class="tag-trigger-checkbox" data-tag="mobile-access" name="tag-mobile-access">
+            <label for="tag-mobile-access"> mobile-access</label>
+        </span></span></div>
+<div class="tag-group" data-facet="progress"><span class="tag-group-label">progress</span><span class="tag-group-tags"><span class="selector-option">
+            <input type="checkbox" id="tag-progress-tracking" class="tag-trigger-checkbox" data-tag="progress-tracking" name="tag-progress-tracking">
+            <label for="tag-progress-tracking"> progress-tracking</label>
+        </span></span></div>
+<div class="tag-group" data-facet="user"><span class="tag-group-label">user</span><span class="tag-group-tags"><span class="selector-option">
+            <input type="checkbox" id="tag-user-management" class="tag-trigger-checkbox" data-tag="user-management" name="tag-user-management">
+            <label for="tag-user-management"> user-management</label>
+        </span></span></div>
+<div class="tag-group" data-facet="domain"><span class="tag-group-label">domain</span><span class="tag-group-tags"><span class="selector-option">
             <input type="checkbox" id="tag-access" class="tag-trigger-checkbox" data-tag="access" name="tag-access">
             <label for="tag-access"> access</label>
         </span><span class="selector-option">
@@ -2792,9 +2827,6 @@ document.addEventListener('DOMContentLoaded', function() {
         </span><span class="selector-option">
             <input type="checkbox" id="tag-admin" class="tag-trigger-checkbox" data-tag="admin" name="tag-admin">
             <label for="tag-admin"> admin</label>
-        </span><span class="selector-option">
-            <input type="checkbox" id="tag-admin-tools" class="tag-trigger-checkbox" data-tag="admin-tools" name="tag-admin-tools">
-            <label for="tag-admin-tools"> admin-tools</label>
         </span><span class="selector-option">
             <input type="checkbox" id="tag-administration" class="tag-trigger-checkbox" data-tag="administration" name="tag-administration">
             <label for="tag-administration"> administration</label>
@@ -2832,14 +2864,8 @@ document.addEventListener('DOMContentLoaded', function() {
             <input type="checkbox" id="tag-content" class="tag-trigger-checkbox" data-tag="content" name="tag-content">
             <label for="tag-content"> content</label>
         </span><span class="selector-option">
-            <input type="checkbox" id="tag-content-creation" class="tag-trigger-checkbox" data-tag="content-creation" name="tag-content-creation">
-            <label for="tag-content-creation"> content-creation</label>
-        </span><span class="selector-option">
             <input type="checkbox" id="tag-core" class="tag-trigger-checkbox" data-tag="core" name="tag-core">
             <label for="tag-core"> core</label>
-        </span><span class="selector-option">
-            <input type="checkbox" id="tag-course-management" class="tag-trigger-checkbox" data-tag="course-management" name="tag-course-management">
-            <label for="tag-course-management"> course-management</label>
         </span><span class="selector-option">
             <input type="checkbox" id="tag-dashboard" class="tag-trigger-checkbox" data-tag="dashboard" name="tag-dashboard">
             <label for="tag-dashboard"> dashboard</label>
@@ -2859,9 +2885,6 @@ document.addEventListener('DOMContentLoaded', function() {
             <input type="checkbox" id="tag-grading" class="tag-trigger-checkbox" data-tag="grading" name="tag-grading">
             <label for="tag-grading"> grading</label>
         </span><span class="selector-option">
-            <input type="checkbox" id="tag-instructor-tools" class="tag-trigger-checkbox" data-tag="instructor-tools" name="tag-instructor-tools">
-            <label for="tag-instructor-tools"> instructor-tools</label>
-        </span><span class="selector-option">
             <input type="checkbox" id="tag-integration" class="tag-trigger-checkbox" data-tag="integration" name="tag-integration">
             <label for="tag-integration"> integration</label>
         </span><span class="selector-option">
@@ -2877,9 +2900,6 @@ document.addEventListener('DOMContentLoaded', function() {
             <input type="checkbox" id="tag-mobile" class="tag-trigger-checkbox" data-tag="mobile" name="tag-mobile">
             <label for="tag-mobile"> mobile</label>
         </span><span class="selector-option">
-            <input type="checkbox" id="tag-mobile-access" class="tag-trigger-checkbox" data-tag="mobile-access" name="tag-mobile-access">
-            <label for="tag-mobile-access"> mobile-access</label>
-        </span><span class="selector-option">
             <input type="checkbox" id="tag-navigation" class="tag-trigger-checkbox" data-tag="navigation" name="tag-navigation">
             <label for="tag-navigation"> navigation</label>
         </span><span class="selector-option">
@@ -2891,9 +2911,6 @@ document.addEventListener('DOMContentLoaded', function() {
         </span><span class="selector-option">
             <input type="checkbox" id="tag-personalization" class="tag-trigger-checkbox" data-tag="personalization" name="tag-personalization">
             <label for="tag-personalization"> personalization</label>
-        </span><span class="selector-option">
-            <input type="checkbox" id="tag-progress-tracking" class="tag-trigger-checkbox" data-tag="progress-tracking" name="tag-progress-tracking">
-            <label for="tag-progress-tracking"> progress-tracking</label>
         </span><span class="selector-option">
             <input type="checkbox" id="tag-scheduling" class="tag-trigger-checkbox" data-tag="scheduling" name="tag-scheduling">
             <label for="tag-scheduling"> scheduling</label>
@@ -2922,16 +2939,16 @@ document.addEventListener('DOMContentLoaded', function() {
             <input type="checkbox" id="tag-user" class="tag-trigger-checkbox" data-tag="user" name="tag-user">
             <label for="tag-user"> user</label>
         </span><span class="selector-option">
-            <input type="checkbox" id="tag-user-management" class="tag-trigger-checkbox" data-tag="user-management" name="tag-user-management">
-            <label for="tag-user-management"> user-management</label>
-        </span><span class="selector-option">
             <input type="checkbox" id="tag-users" class="tag-trigger-checkbox" data-tag="users" name="tag-users">
             <label for="tag-users"> users</label>
         </span><span class="selector-option">
             <input type="checkbox" id="tag-workflow" class="tag-trigger-checkbox" data-tag="workflow" name="tag-workflow">
             <label for="tag-workflow"> workflow</label>
-        </span>
-        <span class="selector-option tag-only-option"><input type="checkbox" id="tag-only-mode" class="tag-only-checkbox" disabled><label for="tag-only-mode"> Show selected tags only</label></span>
+        </span></span></div>
+</div>
+    </div>
+    <div class="selector-row tag-only-row">
+        <span class="selector-option"><input type="checkbox" id="tag-only-mode" class="tag-only-checkbox" disabled><label for="tag-only-mode"> Show selected tags only</label></span>
     </div>
 </div>
 <h2>Semantic Descriptors</h2>

@@ -153,7 +153,13 @@ td a:hover{text-decoration:underline;}
 .selector-option{margin-right:15px;display:inline-block;cursor:pointer;}
 .selector-option label{cursor:pointer;}
 .tag-trigger-checkbox{margin-right:3px;}
-.tag-only-option{border-left:1px solid #d0d7de;padding-left:12px;margin-left:4px;}
+.tag-selector-row{display:flex;align-items:flex-start;}
+.tag-groups{flex:1;}
+.tag-group{display:flex;align-items:baseline;margin-bottom:4px;}
+.tag-group:last-child{margin-bottom:0;}
+.tag-group-label{flex:0 0 88px;color:#57606a;font-size:0.9em;}
+.tag-group-tags{flex:1;}
+.tag-only-row{margin-left:144px;padding-top:8px;border-top:1px solid #d0d7de;}
 .tag-only-checkbox{margin-right:3px;}
 /* Meta container for def, rt, tag */
 .meta-container{display:flex;flex-direction:column;gap:4px;}
@@ -319,8 +325,10 @@ document.addEventListener('DOMContentLoaded', function() {
         <span class="selector-option"><input type="radio" name="sizeMode" value="half"><label> Compact</label></span>
         <span class="selector-option"><input type="radio" name="sizeMode" value="fit"><label> Fit to width</label></span>
     </div>
-${tagSelectorHtml ? `    <div class="selector-row">${tagSelectorHtml}
-        <span class="selector-option tag-only-option"><input type="checkbox" id="tag-only-mode" class="tag-only-checkbox" disabled><label for="tag-only-mode"> Show selected tags only</label></span>
+${tagSelectorHtml ? `    <div class="selector-row tag-selector-row">${tagSelectorHtml}
+    </div>
+    <div class="selector-row tag-only-row">
+        <span class="selector-option"><input type="checkbox" id="tag-only-mode" class="tag-only-checkbox" disabled><label for="tag-only-mode"> Show selected tags only</label></span>
     </div>` : ''}
 </div>
 ${tableHtml}
