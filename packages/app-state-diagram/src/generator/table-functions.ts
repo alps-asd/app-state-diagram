@@ -296,7 +296,7 @@ function compareGroups(a: string, b: string): number {
     const known = FACET_ORDER.indexOf(prefix);
     return known >= 0 ? known : FACET_ORDER.length;
   };
-  return rank(a) - rank(b) || (a < b ? -1 : 1);
+  return rank(a) - rank(b) || Number(a > b) - Number(a < b);
 }
 
 /**
