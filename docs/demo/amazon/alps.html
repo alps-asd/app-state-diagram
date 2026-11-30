@@ -15511,7 +15511,7 @@ const setupTagEventListener = (eventName, ids, color, defaultColor = 'lightgrey'
     };
     const markRows = (marked) => {
         ids.forEach(id => {
-            const row = document.querySelector('tr:has(a[href="#' + id + '"])');
+            const row = document.getElementById('descriptor-' + id);
             if (row) row.style.backgroundColor = marked ? '#fffde7' : '';
         });
     };
