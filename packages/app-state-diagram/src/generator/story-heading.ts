@@ -13,7 +13,6 @@ export interface FlowDoc {
   evidence: string;
 }
 
-/** Flow vocabulary entries by tag value */
 export type FlowDocs = Record<string, FlowDoc>;
 
 export type StoryHeading = FlowDoc;
