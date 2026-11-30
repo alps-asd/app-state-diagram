@@ -35,7 +35,8 @@ document — `tags.html#flow-customer-purchase` — which serves as:
 
 Profiles may equivalently announce the vocabulary with an ALPS `ext`
 element (`{"ext": [{"id": "tag-vocabulary", "href": "tags.html"}]}`) when a
-link relation is impractical.
+link relation is impractical. `asd` reads the `ext` form from JSON profiles
+only; XML profiles use the `link` form.
 
 ## HTML structure
 
@@ -139,3 +140,10 @@ The MCP server consumes the vocabulary file:
 - **`alps_tags`** lists the tags in use, grouped by facet with usage counts;
   given `vocabulary`, each tag is joined with its definition (`defined`,
   `title`).
+
+`asd` reads the vocabulary at generation time when it is a local file
+inside the profile's directory. In the generated HTML, selecting a
+`flow-*` tag and no other tag shows that flow's title (the `<dt>` text), its
+description, and its goal and evidence above the diagram. `?title=` and
+`?doc=` in the page URL replace or add a heading for any view; both are
+shown as plain text.

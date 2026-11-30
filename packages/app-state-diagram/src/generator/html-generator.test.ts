@@ -1,5 +1,6 @@
 import { generateHtml } from './html-generator';
 import { AlpsDocument } from '../parser/alps-parser';
+import { FlowDocs, renderStoryHeading, resolveStoryHeading } from './story-heading';
 
 const doc: AlpsDocument = {
   alps: {
@@ -153,11 +154,72 @@ describe('generateHtml descriptor table', () => {
     expect(html).toContain('markRows(false);');
   });
 
+  it('publishes a size only when the user or the URL chose one, so an auto-chosen size is never frozen into the URL', () => {
+    const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
+    const autoSelect = html.slice(html.indexOf('function autoSelectSizeMode()'), html.indexOf('async function applyUrlState'));
+
+    expect(html).toContain("size: hasExplicitSizeMode ? getCurrentSizeMode() : '',");
+    expect(autoSelect.indexOf("classList.remove('fit-width', 'half-size')")).toBeGreaterThan(autoSelect.indexOf('setTimeout('));
+  });
+
+  it('measures the diagram unfitted inside the delayed size check, so overlapping checks cannot undo each other', () => {
+    const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
+    const delayed = html.slice(html.indexOf('setTimeout(() => {\n        if (hasExplicitSizeMode) return;'));
+    const measure = delayed.indexOf('svgElement.getBoundingClientRect().width');
+
+    expect(delayed.indexOf("const svgElement = document.querySelector('#svg-graph svg');")).toBeGreaterThan(-1);
+    expect(delayed.indexOf("svgContainer.classList.remove('fit-width', 'half-size');")).toBeLessThan(measure);
+    expect(delayed.indexOf("const svgElement = document.querySelector('#svg-graph svg');")).toBeLessThan(measure);
+  });
+
   it('embeds the diagram filter functions the page calls', () => {
     const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
 
     expect(html).toContain('function collectVisibleDiagram(');
     expect(html).toContain('function collectStoryDescriptorIds(');
     expect(html).toContain('function findSourceStatesForTransition(');
+  });
+});
+
+describe('generateHtml story heading', () => {
+  const flowDocs: FlowDocs = {
+    'flow-buy': { title: 'Buy', description: 'A customer orders.', goal: 'Order recorded.', evidence: 'Number shown.' },
+  };
+  const tagged: AlpsDocument = {
+    alps: { title: 'Shop', descriptor: [{ id: 'Home', tag: 'flow-buy' }, { id: 'go', type: 'safe', rt: '#Home' }] },
+  };
+
+  it('has a hidden heading section above the diagram', () => {
+    const html = generateHtml(tagged, '<svg></svg>', '', 'botanical', false, flowDocs);
+
+    expect(html.indexOf('<section id="story-heading" hidden>')).toBeGreaterThan(-1);
+    expect(html.indexOf('id="story-heading"')).toBeLessThan(html.indexOf('id="svg-container"'));
+  });
+
+  it('embeds the vocabulary flows and the functions that resolve and render the heading', () => {
+    const html = generateHtml(tagged, '<svg></svg>', '', 'botanical', false, flowDocs);
+
+    expect(html).toContain(`const flowDocs = ${JSON.stringify(flowDocs)};`);
+    expect(html).toContain(resolveStoryHeading.toString());
+    expect(html).toContain(renderStoryHeading.toString());
+  });
+
+  it('cannot be broken out of its script by vocabulary text', () => {
+    const evil: FlowDocs = { 'flow-buy': { title: '</script><script>alert(1)</script>', description: '', goal: '', evidence: '' } };
+    const html = generateHtml(tagged, '<svg></svg>', '', 'botanical', false, evil);
+
+    expect(html).not.toContain('<script>alert(1)</script>');
+    expect(html).toContain('\\u003c/script\\u003e');
+  });
+
+  it('reports the heading override in the URL state it publishes', () => {
+    const html = generateHtml(tagged, '<svg></svg>', '');
+
+    expect(html).toContain('title: headingOverride.title,');
+    expect(html).toContain("['title', 'doc'].forEach(key => {");
+  });
+
+  it('defaults to no flows', () => {
+    expect(generateHtml(tagged, '<svg></svg>', '')).toContain('const flowDocs = {};');
   });
 });
