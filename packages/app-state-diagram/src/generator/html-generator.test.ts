@@ -143,6 +143,15 @@ describe('generateHtml descriptor table', () => {
     expect(html).toContain('if (regeneration !== latestRegeneration) return;');
   });
 
+  it('colors the diagram by tag only when Show selected tags only is off, but still marks table rows', () => {
+    const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
+
+    expect(html).toContain('if (!isTagOnlyMode()) colorDiagram(false);');
+    expect(html).toContain('if (!isTagOnlyMode()) colorDiagram(true);');
+    expect(html).toContain('markRows(true);');
+    expect(html).toContain('markRows(false);');
+  });
+
   it('embeds the diagram filter functions the page calls', () => {
     const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
 

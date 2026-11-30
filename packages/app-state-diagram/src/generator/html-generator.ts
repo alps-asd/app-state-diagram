@@ -472,15 +472,25 @@ const changeColorByTitle = (titleOrClass, newNodeColor, newEdgeColor, highlight 
 };
 
 const setupTagEventListener = (eventName, ids, color, defaultColor = 'lightgrey', defaultEdgeColor = 'black') => {
-    const changeColor = (useDefault) => {
+    const colorDiagram = (useDefault) => {
         ids.forEach(id => {
             changeColorByTitle(id, useDefault ? defaultColor : color, useDefault ? defaultEdgeColor : color, !useDefault);
-            const row = document.querySelector('tr:has(a[href="#' + id + '"])');
-            if (row) row.style.backgroundColor = useDefault ? '' : '#fffde7';
         });
     };
-    document.addEventListener('tagon-' + eventName, () => changeColor(false));
-    document.addEventListener('tagoff-' + eventName, () => changeColor(true));
+    const markRows = (marked) => {
+        ids.forEach(id => {
+            const row = document.querySelector('tr:has(a[href="#' + id + '"])');
+            if (row) row.style.backgroundColor = marked ? '#fffde7' : '';
+        });
+    };
+    document.addEventListener('tagon-' + eventName, () => {
+        if (!isTagOnlyMode()) colorDiagram(false);
+        markRows(true);
+    });
+    document.addEventListener('tagoff-' + eventName, () => {
+        if (!isTagOnlyMode()) colorDiagram(true);
+        markRows(false);
+    });
 };
 
 const isTagOnlyMode = () => {
