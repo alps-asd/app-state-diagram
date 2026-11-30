@@ -22,6 +22,10 @@ import { AlpsMerger } from './merger';
 import { version } from '../package.json';
 
 const program = new Command();
+let threeDDisabled = false;
+program.on('option:no-3d', () => {
+  threeDDisabled = true;
+});
 
 program
   .name('asd')
@@ -172,7 +176,7 @@ Options:
       } else {
         // HTML: output standalone documentation
         const svgContent = await dotToSvg(dotContent);
-        output = generateHtml(document, svgContent, sourceContent, options.theme, options['3d'] !== false, loadFlowDocs(document, basePath));
+        output = generateHtml(document, svgContent, sourceContent, options.theme, !threeDDisabled, loadFlowDocs(document, basePath));
         outputExt = '.html';
       }
 

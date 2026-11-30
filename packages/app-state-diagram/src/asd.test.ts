@@ -49,4 +49,11 @@ describe('asd HTML output and 3D browse mode', () => {
   it('accepts --3d and produces the default output', () => {
     expect(generate('--3d')).toBe(generate());
   });
+
+  it('lets --no-3d win over --3d whichever comes last', () => {
+    const without3d = generate('--no-3d');
+
+    expect(generate('--no-3d', '--3d')).toBe(without3d);
+    expect(generate('--3d', '--no-3d')).toBe(without3d);
+  });
 });
