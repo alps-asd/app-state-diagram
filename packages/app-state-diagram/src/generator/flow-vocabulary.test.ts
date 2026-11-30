@@ -93,6 +93,10 @@ describe('parseFlowDocs edge cases', () => {
     });
   });
 
+  it('does not read an id= that sits inside a quoted attribute value with a leading space', () => {
+    expect(Object.keys(parseFlowDocs('<dt data-note=" id=flow-wrong" id="flow-right">Right</dt>'))).toEqual(['flow-right']);
+  });
+
   it('takes the id attribute, not an id= inside another attribute value, and does not parse a dt nested in a dd', () => {
     const flows = parseFlowDocs(
       '<dt title="see id=flow-evil here" id="flow-real">Real</dt><dd>outer <dt id="flow-nested">Nested</dt><dd>inner</dd> tail</dd>'
