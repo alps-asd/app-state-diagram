@@ -917,7 +917,7 @@ ${enable3d ? `        if (typeof window.asd3dApplyMode === 'function' && typeof 
             window.asd3dApplyMode(nextState.mode === '3d');
         }` : ``}
     } finally {
-        isApplyingUrlState = false;
+        if (application === latestUrlStateApplication) isApplyingUrlState = false;
     }
 }
 
