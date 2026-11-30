@@ -38,7 +38,7 @@ export function escapeHtml(text: string | undefined | null): string {
 function createMetaItem(
   label: string,
   value: string,
-  cssClass = '',
+  cssClass: string,
   url = '',
   title = ''
 ): string {
@@ -61,7 +61,7 @@ function createMetaItem(
     valueHtml = `<a href="${url}"${targetBlank}>${escapeHtml(displayValue)}</a>`;
   }
 
-  if (value && value.length > 140) {
+  if (value.length > 140) {
     attrs.push(`data-full="${escapeHtml(value)}"`);
   }
 
@@ -77,7 +77,7 @@ function createMetaItem(
 /**
  * Get descriptor property value as HTML
  */
-function getDescriptorPropValue(key: string, descriptor: AlpsDescriptor): string {
+function getDescriptorPropValue(key: 'def' | 'rel' | 'rt' | 'doc', descriptor: AlpsDescriptor): string {
   const value = (descriptor as any)[key];
   if (!value) return '';
 
@@ -102,9 +102,6 @@ function getDescriptorPropValue(key: string, descriptor: AlpsDescriptor): string
       }
       return createMetaItem('doc', docText, 'doc-tag');
     }
-
-    default:
-      return createMetaItem(key, value);
   }
 }
 
@@ -248,7 +245,6 @@ export function flattenDescriptors(alpsData: AlpsDocument): AlpsDescriptor[] {
   const map: Record<string, AlpsDescriptor> = {};
 
   function collect(descs: AlpsDescriptor[]) {
-    if (!descs) return;
     for (const d of descs) {
       if (d.id) {
         map[d.id] = { ...d, type: d.type || 'semantic' };
@@ -285,21 +281,51 @@ export function getDescriptorIdsByTag(descriptors: AlpsDescriptor[], tag: string
     .map(desc => desc.id || '');
 }
 
+const FACET_ORDER = ['actor', 'flow', 'feature', 'src', 'page'];
+const UNPREFIXED_LABEL = 'domain';
+
+// Empty string stands for tags without a dash, so a real `domain-` prefix stays its own group.
+function prefixOf(tag: string): string {
+  const dash = tag.indexOf('-');
+  return dash > 0 ? tag.slice(0, dash) : '';
+}
+
+function compareGroups(a: string, b: string): number {
+  const rank = (prefix: string): number => {
+    if (prefix === '') return FACET_ORDER.length + 1;
+    const known = FACET_ORDER.indexOf(prefix);
+    return known >= 0 ? known : FACET_ORDER.length;
+  };
+  return rank(a) - rank(b) || Number(a > b) - Number(a < b);
+}
+
 /**
- * Generate tag selector HTML
+ * Generate tag selector HTML, one line per facet prefix
  */
 export function generateTagSelector(tags: string[]): string {
   if (tags.length === 0) return '';
 
-  const options = tags.map(tag => {
-    const safeTag = escapeHtml(tag);
-    return `<span class="selector-option">
+  const groups = new Map<string, string[]>();
+  for (const tag of [...tags].sort()) {
+    const prefix = prefixOf(tag);
+    groups.set(prefix, [...(groups.get(prefix) ?? []), tag]);
+  }
+
+  const lines = [...groups.keys()].sort(compareGroups).map(prefix => {
+    const label = escapeHtml(prefix || UNPREFIXED_LABEL);
+    const options = groups.get(prefix)!.map(tag => {
+      const safeTag = escapeHtml(tag);
+      return `<span class="selector-option">
             <input type="checkbox" id="tag-${safeTag}" class="tag-trigger-checkbox" data-tag="${safeTag}" name="tag-${safeTag}">
             <label for="tag-${safeTag}"> ${safeTag}</label>
         </span>`;
-  }).join('');
+    }).join('');
+    return `<div class="tag-group" data-facet="${label}"><span class="tag-group-label">${label}</span><span class="tag-group-tags">${options}</span></div>`;
+  }).join('\n');
 
-  return `<span class="selector-label">Tags:</span>${options}`;
+  return `<span class="selector-label">Tags:</span><div class="tag-groups">
+${lines}
+</div>`;
 }
 
 /**

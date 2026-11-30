@@ -146,14 +146,18 @@ tr:hover{background-color:#f5f5f5;}
 td a{color:#0366d6;text-decoration:none;}
 td a:hover{text-decoration:underline;}
 /* Selector container */
-.selector-container{margin:15px 0;padding:10px;background:#f6f8fa;border-radius:5px;}
+.selector-container{--label-column:56px;margin:15px 0;padding:10px;background:#f6f8fa;border-radius:5px;}
 .selector-row{margin-bottom:8px;}
 .selector-row:last-child{margin-bottom:0;}
-.selector-label{font-weight:600;display:inline-block;width:48px;margin-right:8px;}
+.selector-label{font-weight:600;display:inline-block;width:calc(var(--label-column) - 8px);margin-right:8px;}
 .selector-option{margin-right:15px;display:inline-block;cursor:pointer;}
 .selector-option label{cursor:pointer;}
 .tag-trigger-checkbox{margin-right:3px;}
-.tag-only-option{border-left:1px solid #d0d7de;padding-left:12px;margin-left:4px;}
+.tag-selector-row{display:flex;align-items:flex-start;}
+.tag-groups{flex:1;display:grid;grid-template-columns:max-content 1fr;align-items:baseline;column-gap:12px;row-gap:4px;}
+.tag-group{display:contents;}
+.tag-group-label{color:#57606a;font-size:0.9em;}
+.tag-only-row{margin-left:var(--label-column);padding-top:8px;border-top:1px solid #d0d7de;}
 .tag-only-checkbox{margin-right:3px;}
 /* Meta container for def, rt, tag */
 .meta-container{display:flex;flex-direction:column;gap:4px;}
@@ -319,8 +323,10 @@ document.addEventListener('DOMContentLoaded', function() {
         <span class="selector-option"><input type="radio" name="sizeMode" value="half"><label> Compact</label></span>
         <span class="selector-option"><input type="radio" name="sizeMode" value="fit"><label> Fit to width</label></span>
     </div>
-${tagSelectorHtml ? `    <div class="selector-row">${tagSelectorHtml}
-        <span class="selector-option tag-only-option"><input type="checkbox" id="tag-only-mode" class="tag-only-checkbox" disabled><label for="tag-only-mode"> Show selected tags only</label></span>
+${tagSelectorHtml ? `    <div class="selector-row tag-selector-row">${tagSelectorHtml}
+    </div>
+    <div class="selector-row tag-only-row">
+        <span class="selector-option"><input type="checkbox" id="tag-only-mode" class="tag-only-checkbox" disabled><label for="tag-only-mode"> Show selected tags only</label></span>
     </div>` : ''}
 </div>
 ${tableHtml}
@@ -489,7 +495,7 @@ const setupTagTrigger = () => {
     const checkboxes = document.querySelectorAll('.tag-trigger-checkbox');
     checkboxes.forEach(checkbox => {
         checkbox.addEventListener('change', async function() {
-            const wasTagOnlyMode = isTagOnlyMode();
+            const wasTagOnlyMode = Boolean(document.getElementById('tag-only-mode')?.checked);
             updateTagOnlyControl();
             if (wasTagOnlyMode || isTagOnlyMode()) {
                 await regenerateSvg(getCurrentLabelMode());

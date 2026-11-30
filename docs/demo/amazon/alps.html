@@ -67,14 +67,18 @@ tr:hover{background-color:#f5f5f5;}
 td a{color:#0366d6;text-decoration:none;}
 td a:hover{text-decoration:underline;}
 /* Selector container */
-.selector-container{margin:15px 0;padding:10px;background:#f6f8fa;border-radius:5px;}
+.selector-container{--label-column:56px;margin:15px 0;padding:10px;background:#f6f8fa;border-radius:5px;}
 .selector-row{margin-bottom:8px;}
 .selector-row:last-child{margin-bottom:0;}
-.selector-label{font-weight:600;display:inline-block;width:48px;margin-right:8px;}
+.selector-label{font-weight:600;display:inline-block;width:calc(var(--label-column) - 8px);margin-right:8px;}
 .selector-option{margin-right:15px;display:inline-block;cursor:pointer;}
 .selector-option label{cursor:pointer;}
 .tag-trigger-checkbox{margin-right:3px;}
-.tag-only-option{border-left:1px solid #d0d7de;padding-left:12px;margin-left:4px;}
+.tag-selector-row{display:flex;align-items:flex-start;}
+.tag-groups{flex:1;display:grid;grid-template-columns:max-content 1fr;align-items:baseline;column-gap:12px;row-gap:4px;}
+.tag-group{display:contents;}
+.tag-group-label{color:#57606a;font-size:0.9em;}
+.tag-only-row{margin-left:var(--label-column);padding-top:8px;border-top:1px solid #d0d7de;}
 .tag-only-checkbox{margin-right:3px;}
 /* Meta container for def, rt, tag */
 .meta-container{display:flex;flex-direction:column;gap:4px;}
@@ -5558,19 +5562,8 @@ document.addEventListener('DOMContentLoaded', function() {
         <span class="selector-option"><input type="radio" name="sizeMode" value="half"><label> Compact</label></span>
         <span class="selector-option"><input type="radio" name="sizeMode" value="fit"><label> Fit to width</label></span>
     </div>
-    <div class="selector-row"><span class="selector-label">Tags:</span><span class="selector-option">
-            <input type="checkbox" id="tag-account" class="tag-trigger-checkbox" data-tag="account" name="tag-account">
-            <label for="tag-account"> account</label>
-        </span><span class="selector-option">
-            <input type="checkbox" id="tag-cart" class="tag-trigger-checkbox" data-tag="cart" name="tag-cart">
-            <label for="tag-cart"> cart</label>
-        </span><span class="selector-option">
-            <input type="checkbox" id="tag-checkout" class="tag-trigger-checkbox" data-tag="checkout" name="tag-checkout">
-            <label for="tag-checkout"> checkout</label>
-        </span><span class="selector-option">
-            <input type="checkbox" id="tag-deals" class="tag-trigger-checkbox" data-tag="deals" name="tag-deals">
-            <label for="tag-deals"> deals</label>
-        </span><span class="selector-option">
+    <div class="selector-row tag-selector-row"><span class="selector-label">Tags:</span><div class="tag-groups">
+<div class="tag-group" data-facet="flow"><span class="tag-group-label">flow</span><span class="tag-group-tags"><span class="selector-option">
             <input type="checkbox" id="tag-flow-claim" class="tag-trigger-checkbox" data-tag="flow-claim" name="tag-flow-claim">
             <label for="tag-flow-claim"> flow-claim</label>
         </span><span class="selector-option">
@@ -5591,6 +5584,19 @@ document.addEventListener('DOMContentLoaded', function() {
         </span><span class="selector-option">
             <input type="checkbox" id="tag-flow-support" class="tag-trigger-checkbox" data-tag="flow-support" name="tag-flow-support">
             <label for="tag-flow-support"> flow-support</label>
+        </span></span></div>
+<div class="tag-group" data-facet="domain"><span class="tag-group-label">domain</span><span class="tag-group-tags"><span class="selector-option">
+            <input type="checkbox" id="tag-account" class="tag-trigger-checkbox" data-tag="account" name="tag-account">
+            <label for="tag-account"> account</label>
+        </span><span class="selector-option">
+            <input type="checkbox" id="tag-cart" class="tag-trigger-checkbox" data-tag="cart" name="tag-cart">
+            <label for="tag-cart"> cart</label>
+        </span><span class="selector-option">
+            <input type="checkbox" id="tag-checkout" class="tag-trigger-checkbox" data-tag="checkout" name="tag-checkout">
+            <label for="tag-checkout"> checkout</label>
+        </span><span class="selector-option">
+            <input type="checkbox" id="tag-deals" class="tag-trigger-checkbox" data-tag="deals" name="tag-deals">
+            <label for="tag-deals"> deals</label>
         </span><span class="selector-option">
             <input type="checkbox" id="tag-order" class="tag-trigger-checkbox" data-tag="order" name="tag-order">
             <label for="tag-order"> order</label>
@@ -5606,8 +5612,11 @@ document.addEventListener('DOMContentLoaded', function() {
         </span><span class="selector-option">
             <input type="checkbox" id="tag-support" class="tag-trigger-checkbox" data-tag="support" name="tag-support">
             <label for="tag-support"> support</label>
-        </span>
-        <span class="selector-option tag-only-option"><input type="checkbox" id="tag-only-mode" class="tag-only-checkbox" disabled><label for="tag-only-mode"> Show selected tags only</label></span>
+        </span></span></div>
+</div>
+    </div>
+    <div class="selector-row tag-only-row">
+        <span class="selector-option"><input type="checkbox" id="tag-only-mode" class="tag-only-checkbox" disabled><label for="tag-only-mode"> Show selected tags only</label></span>
     </div>
 </div>
 <h2>Semantic Descriptors</h2>
@@ -15517,7 +15526,7 @@ const setupTagTrigger = () => {
     const checkboxes = document.querySelectorAll('.tag-trigger-checkbox');
     checkboxes.forEach(checkbox => {
         checkbox.addEventListener('change', async function() {
-            const wasTagOnlyMode = isTagOnlyMode();
+            const wasTagOnlyMode = Boolean(document.getElementById('tag-only-mode')?.checked);
             updateTagOnlyControl();
             if (wasTagOnlyMode || isTagOnlyMode()) {
                 await regenerateSvg(getCurrentLabelMode());

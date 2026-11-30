@@ -55,3 +55,61 @@ describe('generateHtml 3D branching', () => {
     expect(html).not.toContain('<script>alert(1)</script>');
   });
 });
+
+describe('generateHtml tag selector', () => {
+  const tagged: AlpsDocument = {
+    alps: {
+      title: 'Tagged',
+      descriptor: [
+        { id: 'Home', tag: 'actor-customer checkout' },
+        { id: 'goHome', type: 'safe', rt: '#Home', tag: 'flow-buy' }
+      ]
+    }
+  };
+
+  it('puts "Show selected tags only" on its own row after the tag groups', () => {
+    const html = generateHtml(tagged, '<svg></svg>', '', 'botanical', false);
+    const tagsRow = html.indexOf('class="selector-row tag-selector-row"');
+    const lastGroup = html.lastIndexOf('class="tag-group"');
+    const tagOnlyRow = html.indexOf('class="selector-row tag-only-row"');
+    const tagOnlyInput = html.indexOf('id="tag-only-mode"');
+
+    expect(tagsRow).toBeGreaterThan(-1);
+    expect(tagOnlyRow).toBeGreaterThan(lastGroup);
+    expect(tagOnlyInput).toBeGreaterThan(tagOnlyRow);
+    expect(html.slice(tagsRow, tagOnlyRow)).not.toContain('tag-only-mode');
+  });
+
+  it('omits the tag controls when no descriptor has a tag', () => {
+    const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
+
+    expect(html).not.toContain('id="tag-only-mode"');
+  });
+});
+
+describe('generateHtml header', () => {
+  const page = (alps: AlpsDocument['alps'], ...rest: [theme?: string, enable3d?: boolean]): string =>
+    generateHtml({ alps }, '<svg></svg>', '', ...rest);
+
+  it('falls back to a generic title for a profile without one', () => {
+    const html = page({ descriptor: [] });
+
+    expect(html).toContain('<title>ALPS Profile</title>');
+    expect(html).toContain('<h1>ALPS Profile</h1>');
+  });
+
+  it('shows a doc given as a string or as an object with a value, escaped', () => {
+    expect(page({ doc: 'plain <b>doc</b>' })).toContain('<p>plain &lt;b&gt;doc&lt;/b&gt;</p>');
+    expect(page({ doc: { format: 'text', value: 'object doc' } })).toContain('<p>object doc</p>');
+  });
+
+  it('shows an empty paragraph when there is no doc text', () => {
+    expect(page({})).toContain('<h1>ALPS Profile</h1>\n<p></p>');
+    expect(page({ doc: { format: 'text', value: '' } })).toContain('<h1>ALPS Profile</h1>\n<p></p>');
+  });
+
+  it('leaves 3D out and defaults to the botanical theme when the options are omitted', () => {
+    expect(page({})).not.toContain('asd3d-overlay');
+    expect(page({}, undefined, true)).toContain('ASD3D_THEME = "botanical"');
+  });
+});

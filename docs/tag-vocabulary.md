@@ -84,6 +84,11 @@ Conventions:
 | `page-` | page | HTML screen classification | `page-list` |
 | (none) | domain | Domain vocabulary | `checkout`, `catalog` |
 
+The text before a tag's first `-` is its prefix; the registry lists the
+prefixes with an agreed meaning. Other prefixes are allowed, and tags
+without a `-` are domain vocabulary. The HTML page groups its tag selector
+by prefix.
+
 ## Complete example
 
 ```html
