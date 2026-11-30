@@ -11,13 +11,14 @@ const flows: FlowDocs = {
 };
 
 describe('resolveStoryHeading', () => {
-  it('uses the vocabulary entry of the single selected flow tag', () => {
-    expect(resolveStoryHeading(flows, ['actor-customer', 'flow-purchase', 'checkout'], '', '')).toEqual(flows['flow-purchase']);
+  it('uses the vocabulary entry of a flow tag that is the only selected tag', () => {
+    expect(resolveStoryHeading(flows, ['flow-purchase'], '', '')).toEqual(flows['flow-purchase']);
   });
 
-  it('shows nothing without a flow tag, with two flow tags, or with a flow tag the vocabulary lacks', () => {
+  it('shows nothing without a flow tag, with two flow tags, with another tag beside the flow tag, or with a flow tag the vocabulary lacks', () => {
     expect(resolveStoryHeading(flows, ['checkout'], '', '')).toBeNull();
     expect(resolveStoryHeading(flows, ['flow-purchase', 'flow-browse'], '', '')).toBeNull();
+    expect(resolveStoryHeading(flows, ['actor-customer', 'flow-purchase'], '', '')).toBeNull();
     expect(resolveStoryHeading(flows, ['flow-unknown'], '', '')).toBeNull();
     expect(resolveStoryHeading(flows, ['flow-toString'], '', '')).toBeNull();
   });

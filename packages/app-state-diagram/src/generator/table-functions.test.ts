@@ -123,7 +123,7 @@ describe('descriptor2table', () => {
   const html = descriptor2table(descriptors);
 
   it('wraps the table in a details element that starts open', () => {
-    expect(html.startsWith('<details id="descriptor-table" open>\n<summary>Semantic Descriptors</summary>')).toBe(true);
+    expect(html.startsWith('<details id="semantic-descriptors" open>\n<summary><h2>Semantic Descriptors</h2></summary>')).toBe(true);
     expect(html.endsWith('</table>\n</details>')).toBe(true);
   });
 

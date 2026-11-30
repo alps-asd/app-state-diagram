@@ -120,9 +120,57 @@ describe('generateHtml descriptor table', () => {
   it('wraps the Semantic Descriptors table in an open details element', () => {
     const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
 
-    expect(html).toContain('<details id="descriptor-table" open>');
-    expect(html).toContain('<summary>Semantic Descriptors</summary>');
+    expect(html).toContain('<details id="semantic-descriptors" open>');
+    expect(html).toContain('<summary><h2>Semantic Descriptors</h2></summary>');
     expect(html).toContain('</table>\n</details>');
+  });
+
+  it('opens the table only for a click, not when the URL state replays the hash', () => {
+    const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
+
+    expect(html).toContain('function scrollToDescriptor(id, reveal = true)');
+    expect(html.match(/scrollToDescriptor\(currentDescriptorHash, false\)/g)).toHaveLength(2);
+  });
+
+  it('reveals a hidden row when a link to it is followed', () => {
+    const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
+
+    expect(html.match(/targetRow\.hidden = false;/g)).toHaveLength(2);
+  });
+
+  it('drops the result of a diagram regeneration that a newer one superseded', () => {
+    const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
+
+    expect(html).toContain('const regeneration = ++latestRegeneration;');
+    expect(html).toContain('if (regeneration !== latestRegeneration) return;');
+  });
+
+  it('colors the diagram and marks table rows by tag only when Show selected tags only is off', () => {
+    const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
+
+    expect(html).toContain('if (isTagOnlyMode()) return;\n        colorDiagram(false);\n        markRows(true);');
+    expect(html).toContain('if (!isTagOnlyMode()) colorDiagram(true);');
+    expect(html).toContain("const row = document.getElementById('descriptor-' + id);");
+    expect(html).not.toContain('tr:has(a[href=');
+    expect(html).toContain('markRows(false);');
+  });
+
+  it('publishes a size only when the user or the URL chose one, so an auto-chosen size is never frozen into the URL', () => {
+    const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
+    const autoSelect = html.slice(html.indexOf('function autoSelectSizeMode()'), html.indexOf('async function applyUrlState'));
+
+    expect(html).toContain("size: hasExplicitSizeMode ? getCurrentSizeMode() : '',");
+    expect(autoSelect.indexOf("classList.remove('fit-width', 'half-size')")).toBeGreaterThan(autoSelect.indexOf('setTimeout('));
+  });
+
+  it('measures the diagram unfitted inside the delayed size check, so overlapping checks cannot undo each other', () => {
+    const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
+    const delayed = html.slice(html.indexOf('setTimeout(() => {\n        if (hasExplicitSizeMode) return;'));
+    const measure = delayed.indexOf('svgElement.getBoundingClientRect().width');
+
+    expect(delayed.indexOf("const svgElement = document.querySelector('#svg-graph svg');")).toBeGreaterThan(-1);
+    expect(delayed.indexOf("svgContainer.classList.remove('fit-width', 'half-size');")).toBeLessThan(measure);
+    expect(delayed.indexOf("const svgElement = document.querySelector('#svg-graph svg');")).toBeLessThan(measure);
   });
 
   it('embeds the diagram filter functions the page calls', () => {
@@ -163,6 +211,13 @@ describe('generateHtml story heading', () => {
 
     expect(html).not.toContain('<script>alert(1)</script>');
     expect(html).toContain('\\u003c/script\\u003e');
+  });
+
+  it('reports the heading override in the URL state it publishes', () => {
+    const html = generateHtml(tagged, '<svg></svg>', '');
+
+    expect(html).toContain('title: headingOverride.title,');
+    expect(html).toContain("['title', 'doc'].forEach(key => {");
   });
 
   it('defaults to no flows', () => {

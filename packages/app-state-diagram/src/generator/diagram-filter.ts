@@ -110,13 +110,17 @@ export function collectStoryDescriptorIds(
   if (!diagram) return ids;
 
   const byId: Record<string, AlpsDescriptor> = {};
-  const index = (descs: AlpsDescriptor[] | undefined): void => {
+  const top = data.alps?.descriptor || [];
+  top.forEach(d => {
+    if (d.id) byId[d.id] = d;
+  });
+  const indexNested = (descs: AlpsDescriptor[] | undefined): void => {
     (descs || []).forEach(d => {
-      if (d.id) byId[d.id] = d;
-      index(d.descriptor);
+      if (d.id && !byId[d.id]) byId[d.id] = d;
+      indexNested(d.descriptor);
     });
   };
-  index(data.alps?.descriptor);
+  top.forEach(d => indexNested(d.descriptor));
 
   const stateIds = new Set<string>();
   Object.keys(byId).forEach(id => {
@@ -132,7 +136,7 @@ export function collectStoryDescriptorIds(
     if (!id || ids.has(id)) return;
     ids.add(id);
     (descriptor.descriptor || []).forEach(child => {
-      const childId = child.href ? child.href.replace('#', '') : child.id;
+      const childId = child.id || (child.href ? child.href.replace(/^.*#/, '') : undefined);
       const resolved = childId ? byId[childId] : undefined;
       if (!resolved) return;
       const isDiagramPart = Boolean(resolved.type && resolved.rt) || stateIds.has(resolved.id as string);

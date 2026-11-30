@@ -13,7 +13,6 @@ export interface FlowDoc {
   evidence: string;
 }
 
-/** Flow vocabulary entries by tag value */
 export type FlowDocs = Record<string, FlowDoc>;
 
 export type StoryHeading = FlowDoc;
@@ -32,8 +31,9 @@ export interface StoryHeadingSlots {
 }
 
 /**
- * The heading for the current view: the single selected flow-* tag's
- * vocabulary entry, with a title or doc from the URL overriding or adding to it.
+ * The heading for the current view: the vocabulary entry of the flow-* tag
+ * when it is the only selected tag, with a title or doc from the URL
+ * overriding or adding to it.
  */
 export function resolveStoryHeading(
   flows: FlowDocs,
@@ -41,10 +41,9 @@ export function resolveStoryHeading(
   titleParam: string,
   docParam: string
 ): StoryHeading | null {
-  const flowTags = selectedTags.filter(tag => tag.startsWith('flow-'));
   const flow =
-    flowTags.length === 1 && Object.prototype.hasOwnProperty.call(flows, flowTags[0])
-      ? flows[flowTags[0]]
+    selectedTags.length === 1 && selectedTags[0].startsWith('flow-') && Object.prototype.hasOwnProperty.call(flows, selectedTags[0])
+      ? flows[selectedTags[0]]
       : null;
 
   const heading = {
