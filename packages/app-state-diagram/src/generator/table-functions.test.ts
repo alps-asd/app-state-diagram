@@ -122,9 +122,9 @@ describe('descriptor2table', () => {
   ];
   const html = descriptor2table(descriptors);
 
-  it('renders a headed table', () => {
-    expect(html.startsWith('<h2>Semantic Descriptors</h2>')).toBe(true);
-    expect(html.endsWith('</tbody>\n</table>')).toBe(true);
+  it('wraps the table in a details element that starts open', () => {
+    expect(html.startsWith('<details id="semantic-descriptors" open>\n<summary><h2>Semantic Descriptors</h2></summary>')).toBe(true);
+    expect(html.endsWith('</table>\n</details>')).toBe(true);
   });
 
   it('sorts rows by id, case-insensitively, with id-less descriptors first', () => {
