@@ -131,11 +131,18 @@ describe('generateHtml descriptor table', () => {
     expect(html.match(/scrollToDescriptor\(currentDescriptorHash, false\)/g)).toHaveLength(2);
   });
 
-  it('shows the row a hash names, whether a link was followed or the URL state replays it', () => {
+  it('reveals a hidden row when a link to it is followed', () => {
     const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
 
-    expect(html).toContain("if (details && reveal) details.open = true;\n        targetRow.hidden = false;");
     expect(html.match(/targetRow\.hidden = false;/g)).toHaveLength(2);
+  });
+
+  it('shows the row the URL hash names when the URL state is applied, not when a tag change redraws the diagram', () => {
+    const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
+
+    expect(html).toContain("if (hashRow) hashRow.hidden = false;\n                scrollToDescriptor(currentDescriptorHash, false);");
+    expect(html).toContain('setTimeout(() => scrollToDescriptor(currentDescriptorHash, false), 0);');
+    expect(html.match(/hashRow\.hidden = false/g)).toHaveLength(1);
   });
 
   it('treats a hash that does not decode as no hash', () => {

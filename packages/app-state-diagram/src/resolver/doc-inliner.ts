@@ -94,7 +94,7 @@ export function resolveSafeLocalPath(baseDir: string, href: string): string | un
 }
 
 /** A leading YAML front matter block: a `---` line, optional lines, and a closing `---` line */
-const FRONT_MATTER = /^---\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/;
+const FRONT_MATTER = /^---\r?\n(?:[\s\S]*?\r?\n)??---[ \t]*(?:\r?\n|$)/;
 
 /**
  * Read the content of a local doc file linked by doc.href, without its

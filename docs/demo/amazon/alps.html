@@ -165,7 +165,7 @@ function scrollToDescriptor(id, reveal = true) {
     if (targetRow) {
         const details = targetRow.closest('details');
         if (details && reveal) details.open = true;
-        targetRow.hidden = false;
+        if (reveal) targetRow.hidden = false;
         targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
         targetRow.style.backgroundColor = '#ffffd0';
         setTimeout(() => {
@@ -16051,7 +16051,11 @@ async function applyUrlState(state) {
         }
         applySelectedTagsToDiagram();
         if (currentDescriptorHash) {
-            setTimeout(() => scrollToDescriptor(currentDescriptorHash, false), 0);
+            setTimeout(() => {
+                const hashRow = document.getElementById('descriptor-' + currentDescriptorHash);
+                if (hashRow) hashRow.hidden = false;
+                scrollToDescriptor(currentDescriptorHash, false);
+            }, 0);
         }
         if (typeof window.asd3dApplyMode === 'function' && typeof nextState.mode !== 'undefined') {
             window.asd3dApplyMode(nextState.mode === '3d');

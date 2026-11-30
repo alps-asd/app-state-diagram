@@ -229,6 +229,7 @@ describe('readExternalDoc', () => {
       ['---\nlayout: default\ntitle: "Order"\n---\n# Order\n', '# Order\n'],
       ['---\r\nlayout: default\r\n---\r\n# Order\r\n', '# Order\r\n'],
       ['---\n---\n# Order\n', '# Order\n'],
+      ['---\n---\n# Order\n\n---\nDetails\n', '# Order\n\n---\nDetails\n'],
       ['---\nlayout: default\n---', ''],
       ['---\n', '---\n'],
       ['---', '---'],
