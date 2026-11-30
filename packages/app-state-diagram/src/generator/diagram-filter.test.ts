@@ -71,6 +71,10 @@ describe('collectStoryDescriptorIds', () => {
     expect(ids).not.toContain('secret');
   });
 
+  it('is empty for a profile without descriptors', () => {
+    expect([...collectStoryDescriptorIds({ alps: {} }, { states: [], transitionEntries: [] })]).toEqual([]);
+  });
+
   it('is empty when nothing is shown', () => {
     expect(storyIds(['secret'])).toEqual([]);
   });
@@ -91,5 +95,22 @@ describe('collectStoryDescriptorIds with an id-only reference after the full def
     const diagram = collectVisibleDiagram(ordered, null);
 
     expect([...collectStoryDescriptorIds(ordered, diagram)].sort()).toEqual(['Home', 'goSearch', 'query']);
+  });
+});
+
+describe('collectStoryDescriptorIds with an inline reference as wide as the definition', () => {
+  it('lets the top-level definition win, so a transition the diagram does not show stays out', () => {
+    const doc: AlpsDocument = {
+      alps: {
+        descriptor: [
+          { id: 'Home', descriptor: [{ id: 'goAdmin', title: 'To admin', tag: 'x' }] },
+          { id: 'goAdmin', type: 'safe', rt: '#Admin' },
+          { id: 'Admin' },
+        ],
+      },
+    };
+    const shown = { states: [doc.alps.descriptor![0]], transitionEntries: [] };
+
+    expect([...collectStoryDescriptorIds(doc, shown)]).toEqual(['Home']);
   });
 });

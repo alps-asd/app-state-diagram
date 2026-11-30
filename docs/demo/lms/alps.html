@@ -80,7 +80,7 @@ td a:hover{text-decoration:underline;}
 .tag-group-label{color:#57606a;font-size:0.9em;}
 .tag-only-row{margin-left:var(--label-column);padding-top:8px;border-top:1px solid #d0d7de;}
 .tag-only-checkbox{margin-right:3px;}
-#semantic-descriptors > summary{cursor:pointer;margin:24px 0 16px;border-bottom:1px solid #eaecef;}
+#semantic-descriptors > summary{cursor:pointer;margin:24px 0 16px;padding-bottom:0.3em;border-bottom:1px solid #eaecef;}
 #semantic-descriptors > summary h2{display:inline;margin:0;border:0;}
 /* Meta container for def, rt, tag */
 .meta-container{display:flex;flex-direction:column;gap:4px;}
@@ -6461,14 +6461,19 @@ function collectStoryDescriptorIds(data, diagram) {
     if (!diagram)
         return ids;
     const byId = {};
-    const index = (descs) => {
+    const top = data.alps?.descriptor || [];
+    top.forEach(d => {
+        if (d.id)
+            byId[d.id] = d;
+    });
+    const indexNested = (descs) => {
         (descs || []).forEach(d => {
-            if (d.id && (!byId[d.id] || Object.keys(d).length > Object.keys(byId[d.id]).length))
+            if (d.id && !byId[d.id])
                 byId[d.id] = d;
-            index(d.descriptor);
+            indexNested(d.descriptor);
         });
     };
-    index(data.alps?.descriptor);
+    top.forEach(d => indexNested(d.descriptor));
     const stateIds = new Set();
     Object.keys(byId).forEach(id => {
         const rt = byId[id].rt;

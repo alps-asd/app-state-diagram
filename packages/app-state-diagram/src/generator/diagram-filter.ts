@@ -110,13 +110,17 @@ export function collectStoryDescriptorIds(
   if (!diagram) return ids;
 
   const byId: Record<string, AlpsDescriptor> = {};
-  const index = (descs: AlpsDescriptor[] | undefined): void => {
+  const top = data.alps?.descriptor || [];
+  top.forEach(d => {
+    if (d.id) byId[d.id] = d;
+  });
+  const indexNested = (descs: AlpsDescriptor[] | undefined): void => {
     (descs || []).forEach(d => {
-      if (d.id && (!byId[d.id] || Object.keys(d).length > Object.keys(byId[d.id]).length)) byId[d.id] = d;
-      index(d.descriptor);
+      if (d.id && !byId[d.id]) byId[d.id] = d;
+      indexNested(d.descriptor);
     });
   };
-  index(data.alps?.descriptor);
+  top.forEach(d => indexNested(d.descriptor));
 
   const stateIds = new Set<string>();
   Object.keys(byId).forEach(id => {

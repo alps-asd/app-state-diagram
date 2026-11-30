@@ -160,7 +160,7 @@ td a:hover{text-decoration:underline;}
 .tag-group-label{color:#57606a;font-size:0.9em;}
 .tag-only-row{margin-left:var(--label-column);padding-top:8px;border-top:1px solid #d0d7de;}
 .tag-only-checkbox{margin-right:3px;}
-#semantic-descriptors > summary{cursor:pointer;margin:24px 0 16px;border-bottom:1px solid #eaecef;}
+#semantic-descriptors > summary{cursor:pointer;margin:24px 0 16px;padding-bottom:0.3em;border-bottom:1px solid #eaecef;}
 #semantic-descriptors > summary h2{display:inline;margin:0;border:0;}
 /* Meta container for def, rt, tag */
 .meta-container{display:flex;flex-direction:column;gap:4px;}
