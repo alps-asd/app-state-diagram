@@ -423,7 +423,7 @@ const collectUrlState = () => {
         tag: getSelectedTags(),
         tagOnly: isTagOnlyMode(),
         label: getCurrentLabelMode(),
-        size: getCurrentSizeMode(),
+        size: hasExplicitSizeMode ? getCurrentSizeMode() : '',
         ${enable3d ? `mode: (typeof window.asd3dIsActive === 'function' && window.asd3dIsActive()) ? '3d' : '',` : `mode: '',`}
         title: headingOverride.title,
         doc: headingOverride.doc,
@@ -829,8 +829,6 @@ function autoSelectSizeMode() {
     if (hasExplicitSizeMode) return;
     const svgContainer = document.getElementById('svg-container');
     if (!svgContainer || !document.querySelector('#svg-graph svg')) return;
-
-    svgContainer.classList.remove('fit-width', 'half-size');
 
     setTimeout(() => {
         if (hasExplicitSizeMode) return;

@@ -154,6 +154,14 @@ describe('generateHtml descriptor table', () => {
     expect(html).toContain('markRows(false);');
   });
 
+  it('publishes a size only when the user or the URL chose one, so an auto-chosen size is never frozen into the URL', () => {
+    const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
+    const autoSelect = html.slice(html.indexOf('function autoSelectSizeMode()'), html.indexOf('async function applyUrlState'));
+
+    expect(html).toContain("size: hasExplicitSizeMode ? getCurrentSizeMode() : '',");
+    expect(autoSelect.indexOf("classList.remove('fit-width', 'half-size')")).toBeGreaterThan(autoSelect.indexOf('setTimeout('));
+  });
+
   it('measures the diagram unfitted inside the delayed size check, so overlapping checks cannot undo each other', () => {
     const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
     const delayed = html.slice(html.indexOf('setTimeout(() => {\n        if (hasExplicitSizeMode) return;'));
