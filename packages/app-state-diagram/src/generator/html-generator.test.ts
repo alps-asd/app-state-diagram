@@ -131,10 +131,17 @@ describe('generateHtml descriptor table', () => {
     expect(html.match(/scrollToDescriptor\(currentDescriptorHash, false\)/g)).toHaveLength(2);
   });
 
-  it('reveals a hidden row when a link to it is followed', () => {
+  it('shows the row a hash names, whether a link was followed or the URL state replays it', () => {
     const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
 
+    expect(html).toContain("if (details && reveal) details.open = true;\n        targetRow.hidden = false;");
     expect(html.match(/targetRow\.hidden = false;/g)).toHaveLength(2);
+  });
+
+  it('treats a hash that does not decode as no hash', () => {
+    const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
+
+    expect(html).toContain("try {\n        return decodeURIComponent(window.location.hash.substring(1));\n    } catch (error) {\n        return '';\n    }");
   });
 
   it('drops the result of a diagram regeneration that a newer one superseded', () => {

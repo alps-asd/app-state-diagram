@@ -165,7 +165,7 @@ function scrollToDescriptor(id, reveal = true) {
     if (targetRow) {
         const details = targetRow.closest('details');
         if (details && reveal) details.open = true;
-        if (reveal) targetRow.hidden = false;
+        targetRow.hidden = false;
         targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
         targetRow.style.backgroundColor = '#ffffd0';
         setTimeout(() => {
@@ -1340,7 +1340,12 @@ const getTagsFromValues = (values) => {
 };
 
 const getCurrentHash = () => {
-    return window.location.hash ? decodeURIComponent(window.location.hash.substring(1)) : '';
+    if (!window.location.hash) return '';
+    try {
+        return decodeURIComponent(window.location.hash.substring(1));
+    } catch (error) {
+        return '';
+    }
 };
 
 const getCurrentLabelMode = () => {
