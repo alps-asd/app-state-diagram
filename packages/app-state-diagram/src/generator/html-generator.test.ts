@@ -154,6 +154,16 @@ describe('generateHtml descriptor table', () => {
     expect(html).toContain('markRows(false);');
   });
 
+  it('measures the diagram unfitted inside the delayed size check, so overlapping checks cannot undo each other', () => {
+    const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
+    const delayed = html.slice(html.indexOf('setTimeout(() => {\n        if (hasExplicitSizeMode) return;'));
+    const measure = delayed.indexOf('svgElement.getBoundingClientRect().width');
+
+    expect(delayed.indexOf("const svgElement = document.querySelector('#svg-graph svg');")).toBeGreaterThan(-1);
+    expect(delayed.indexOf("svgContainer.classList.remove('fit-width', 'half-size');")).toBeLessThan(measure);
+    expect(delayed.indexOf("const svgElement = document.querySelector('#svg-graph svg');")).toBeLessThan(measure);
+  });
+
   it('embeds the diagram filter functions the page calls', () => {
     const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
 

@@ -828,17 +828,20 @@ function applySizeMode(sizeMode, explicit = false) {
 function autoSelectSizeMode() {
     if (hasExplicitSizeMode) return;
     const svgContainer = document.getElementById('svg-container');
-    const svgElement = document.querySelector('#svg-graph svg');
-    const fitRadio = document.querySelector('input[name="sizeMode"][value="fit"]');
-    const originalRadio = document.querySelector('input[name="sizeMode"][value="original"]');
-    const compactOption = document.querySelector('input[name="sizeMode"][value="half"]')?.closest('.selector-option');
-
-    if (!svgContainer || !svgElement) return;
+    if (!svgContainer || !document.querySelector('#svg-graph svg')) return;
 
     svgContainer.classList.remove('fit-width', 'half-size');
 
     setTimeout(() => {
         if (hasExplicitSizeMode) return;
+        const svgElement = document.querySelector('#svg-graph svg');
+        if (!svgElement) return;
+        const fitRadio = document.querySelector('input[name="sizeMode"][value="fit"]');
+        const originalRadio = document.querySelector('input[name="sizeMode"][value="original"]');
+        const compactOption = document.querySelector('input[name="sizeMode"][value="half"]')?.closest('.selector-option');
+
+        // Measure the unfitted size: an overlapping call may have fitted the diagram since this one started.
+        svgContainer.classList.remove('fit-width', 'half-size');
         const svgWidth = svgElement.getBoundingClientRect().width;
         const containerWidth = svgContainer.clientWidth;
 
@@ -851,7 +854,6 @@ function autoSelectSizeMode() {
             svgContainer.classList.add('fit-width');
             if (fitRadio) fitRadio.checked = true;
         } else {
-            svgContainer.classList.remove('fit-width');
             if (originalRadio) originalRadio.checked = true;
         }
     }, 0);
