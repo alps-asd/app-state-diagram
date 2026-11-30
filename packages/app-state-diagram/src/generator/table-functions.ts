@@ -215,8 +215,8 @@ export function descriptor2table(descriptors: AlpsDescriptor[]): string {
     (a.id || '').toLowerCase().localeCompare((b.id || '').toLowerCase())
   );
 
-  const header = `<details id="descriptor-table" open>
-<summary>Semantic Descriptors</summary>
+  const header = `<details id="semantic-descriptors" open>
+<summary><h2>Semantic Descriptors</h2></summary>
 
 <table>
 <thead>

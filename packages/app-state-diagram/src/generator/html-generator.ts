@@ -160,7 +160,8 @@ td a:hover{text-decoration:underline;}
 .tag-group-label{color:#57606a;font-size:0.9em;}
 .tag-only-row{margin-left:var(--label-column);padding-top:8px;border-top:1px solid #d0d7de;}
 .tag-only-checkbox{margin-right:3px;}
-#descriptor-table > summary{cursor:pointer;font-size:1.5em;font-weight:600;line-height:1.25;margin:24px 0 16px;padding-bottom:0.3em;border-bottom:1px solid #eaecef;}
+#semantic-descriptors > summary{cursor:pointer;margin:24px 0 16px;border-bottom:1px solid #eaecef;}
+#semantic-descriptors > summary h2{display:inline;margin:0;border:0;}
 /* Meta container for def, rt, tag */
 .meta-container{display:flex;flex-direction:column;gap:4px;}
 .meta-container br{display:none;}
@@ -181,11 +182,11 @@ ${enable3d ? asd3dStyles : ''}
 window.alpsRelationships = ${escapeJsonForScript(relationships)};
 
 // Scroll to descriptor row and highlight it
-function scrollToDescriptor(id) {
+function scrollToDescriptor(id, reveal = true) {
     const targetRow = document.getElementById('descriptor-' + id);
     if (targetRow) {
         const details = targetRow.closest('details');
-        if (details) details.open = true;
+        if (details && reveal) details.open = true;
         targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
         targetRow.style.backgroundColor = '#ffffd0';
         setTimeout(() => {
@@ -669,7 +670,7 @@ function escapeHtmlAttr(s) {
     return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-const descriptorTable = document.getElementById('descriptor-table');
+const descriptorTable = document.getElementById('semantic-descriptors');
 let isStoryView = false;
 
 function syncDescriptorTable(diagram) {
@@ -706,7 +707,7 @@ async function regenerateSvg(labelMode) {
             autoSelectSizeMode();
         }
         if (currentDescriptorHash) {
-            setTimeout(() => scrollToDescriptor(currentDescriptorHash), 0);
+            setTimeout(() => scrollToDescriptor(currentDescriptorHash, false), 0);
         }
     } catch (error) {
         console.error('Error regenerating SVG:', error);
@@ -834,7 +835,7 @@ async function applyUrlState(state) {
         }
         applySelectedTagsToDiagram();
         if (currentDescriptorHash) {
-            setTimeout(() => scrollToDescriptor(currentDescriptorHash), 0);
+            setTimeout(() => scrollToDescriptor(currentDescriptorHash, false), 0);
         }
 ${enable3d ? `        if (typeof window.asd3dApplyMode === 'function' && typeof nextState.mode !== 'undefined') {
             window.asd3dApplyMode(nextState.mode === '3d');

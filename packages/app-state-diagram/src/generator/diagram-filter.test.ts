@@ -7,7 +7,8 @@ const profile: AlpsDocument = {
       { id: 'name', title: 'Name' },
       { id: 'query', title: 'Search query' },
       { id: 'secret', title: 'Unrelated data' },
-      { id: 'Home', descriptor: [{ href: '#goList' }, { href: '#goAdmin' }, { href: '#name' }, { id: 'nick', title: 'Nickname' }, { rel: 'ignored' }] },
+      { id: 'Home', descriptor: [{ href: '#goList' }, { href: '#goAdmin' }, { href: '#name' }, { id: 'nick', title: 'Nickname' }, { rel: 'ignored' }, { href: 'common.json#shared', id: 'shared' }] },
+      { id: 'shared', title: 'Shared data' },
       { id: 'List', descriptor: [{ href: '#goHome' }, { href: '#doSearch' }] },
       { id: 'Admin', descriptor: [{ id: 'goHome' }] },
       { id: 'goList', type: 'safe', rt: '#List', tag: 'flow-browse' },
@@ -58,7 +59,7 @@ describe('collectVisibleDiagram', () => {
 describe('collectStoryDescriptorIds', () => {
   it('lists shown states and transitions with their parameters and data', () => {
     expect(storyIds(['goList', 'doSearch'])).toEqual([
-      'Home', 'List', 'doSearch', 'goHome', 'goList', 'name', 'nick', 'query',
+      'Home', 'List', 'doSearch', 'goHome', 'goList', 'name', 'nick', 'query', 'shared',
     ]);
   });
 

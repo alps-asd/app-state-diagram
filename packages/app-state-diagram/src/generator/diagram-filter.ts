@@ -132,7 +132,7 @@ export function collectStoryDescriptorIds(
     if (!id || ids.has(id)) return;
     ids.add(id);
     (descriptor.descriptor || []).forEach(child => {
-      const childId = child.href ? child.href.replace('#', '') : child.id;
+      const childId = child.id || (child.href ? child.href.replace(/^.*#/, '') : undefined);
       const resolved = childId ? byId[childId] : undefined;
       if (!resolved) return;
       const isDiagramPart = Boolean(resolved.type && resolved.rt) || stateIds.has(resolved.id as string);

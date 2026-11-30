@@ -118,9 +118,16 @@ describe('generateHtml descriptor table', () => {
   it('wraps the Semantic Descriptors table in an open details element', () => {
     const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
 
-    expect(html).toContain('<details id="descriptor-table" open>');
-    expect(html).toContain('<summary>Semantic Descriptors</summary>');
+    expect(html).toContain('<details id="semantic-descriptors" open>');
+    expect(html).toContain('<summary><h2>Semantic Descriptors</h2></summary>');
     expect(html).toContain('</table>\n</details>');
+  });
+
+  it('opens the table only for a click, not when the URL state replays the hash', () => {
+    const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
+
+    expect(html).toContain('function scrollToDescriptor(id, reveal = true)');
+    expect(html.match(/scrollToDescriptor\(currentDescriptorHash, false\)/g)).toHaveLength(2);
   });
 
   it('embeds the diagram filter functions the page calls', () => {
