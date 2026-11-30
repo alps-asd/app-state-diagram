@@ -130,6 +130,19 @@ describe('generateHtml descriptor table', () => {
     expect(html.match(/scrollToDescriptor\(currentDescriptorHash, false\)/g)).toHaveLength(2);
   });
 
+  it('reveals a hidden row when a link to it is followed', () => {
+    const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
+
+    expect(html.match(/targetRow\.hidden = false;/g)).toHaveLength(2);
+  });
+
+  it('drops the result of a diagram regeneration that a newer one superseded', () => {
+    const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
+
+    expect(html).toContain('const regeneration = ++latestRegeneration;');
+    expect(html).toContain('if (regeneration !== latestRegeneration) return;');
+  });
+
   it('embeds the diagram filter functions the page calls', () => {
     const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
 

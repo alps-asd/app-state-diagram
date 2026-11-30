@@ -75,3 +75,21 @@ describe('collectStoryDescriptorIds', () => {
     expect(storyIds(['secret'])).toEqual([]);
   });
 });
+
+describe('collectStoryDescriptorIds with a reference listed before its definition', () => {
+  const ordered: AlpsDocument = {
+    alps: {
+      descriptor: [
+        { id: 'Home', descriptor: [{ id: 'goSearch' }] },
+        { id: 'goSearch', type: 'safe', rt: '#Home', descriptor: [{ href: '#query' }] },
+        { id: 'query', title: 'Search query' },
+      ],
+    },
+  };
+
+  it('keeps the complete definition, so its parameters stay in the story', () => {
+    const diagram = collectVisibleDiagram(ordered, null);
+
+    expect([...collectStoryDescriptorIds(ordered, diagram)].sort()).toEqual(['Home', 'goSearch', 'query']);
+  });
+});

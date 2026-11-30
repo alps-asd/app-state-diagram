@@ -187,6 +187,7 @@ function scrollToDescriptor(id, reveal = true) {
     if (targetRow) {
         const details = targetRow.closest('details');
         if (details && reveal) details.open = true;
+        if (reveal) targetRow.hidden = false;
         targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
         targetRow.style.backgroundColor = '#ffffd0';
         setTimeout(() => {
@@ -252,6 +253,7 @@ document.addEventListener('DOMContentLoaded', function() {
             if (targetRow) setDescriptorHash(id);
 
             if (targetRow && targetRow !== currentRow) {
+                targetRow.hidden = false;
                 targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 targetRow.style.backgroundColor = '#ffffd0';
                 setTimeout(() => {
@@ -685,7 +687,10 @@ function syncDescriptorTable(diagram) {
     isStoryView = storyView;
 }
 
+let latestRegeneration = 0;
+
 async function regenerateSvg(labelMode) {
+    const regeneration = ++latestRegeneration;
     const svgGraph = document.getElementById('svg-graph');
     svgGraph.innerHTML = '<p>Regenerating diagram...</p>';
 
@@ -697,6 +702,7 @@ async function regenerateSvg(labelMode) {
             return;
         }
         const vizInstance = await Viz.instance();
+        if (regeneration !== latestRegeneration) return;
         const svgString = vizInstance.renderString(generateDotFromDiagram(diagram, labelMode), { format: 'svg' });
         svgGraph.innerHTML = svgString;
         setupSvgEventHandlers();

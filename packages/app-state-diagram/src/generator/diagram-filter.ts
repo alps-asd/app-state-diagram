@@ -112,7 +112,7 @@ export function collectStoryDescriptorIds(
   const byId: Record<string, AlpsDescriptor> = {};
   const index = (descs: AlpsDescriptor[] | undefined): void => {
     (descs || []).forEach(d => {
-      if (d.id) byId[d.id] = d;
+      if (d.id && (!byId[d.id] || Object.keys(d).length > Object.keys(byId[d.id]).length)) byId[d.id] = d;
       index(d.descriptor);
     });
   };
