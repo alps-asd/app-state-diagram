@@ -109,10 +109,9 @@ describe('generateHtml header', () => {
     expect(page({ doc: { format: 'text', value: '' } })).toContain('<h1>ALPS Profile</h1>\n<p></p>');
   });
 
-  it('embeds 3D with the botanical theme when the options are omitted, and leaves it out when asked', () => {
-    expect(page({})).toContain('id="asd3d-overlay"');
-    expect(page({})).toContain('ASD3D_THEME = "botanical"');
-    expect(page({}, undefined, false)).not.toContain('asd3d-overlay');
+  it('leaves 3D out and defaults to the botanical theme when the options are omitted', () => {
+    expect(page({})).not.toContain('asd3d-overlay');
+    expect(page({}, undefined, true)).toContain('ASD3D_THEME = "botanical"');
   });
 });
 

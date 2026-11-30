@@ -39,7 +39,7 @@ export function generateHtml(
   svgContent: string,
   originalContent: string,
   theme = 'botanical',
-  enable3d = true,
+  enable3d = false,
   flowDocs: FlowDocs = {}
 ): string {
   // Create relationship data for highlighting
