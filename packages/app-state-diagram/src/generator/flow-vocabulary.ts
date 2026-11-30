@@ -110,7 +110,7 @@ function splitDd(dd: string): DdParts {
       rest += dd.slice(pos);
       break;
     }
-    rest += dd.slice(pos, open);
+    rest += dd.slice(pos, open) + ' ';
     roles[role] ??= plainText(dd.slice(openEnd + 1, close));
     pos = close + 4;
   }

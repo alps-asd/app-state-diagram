@@ -101,6 +101,14 @@ describe('parseFlowDocs edge cases', () => {
     expect(Object.keys(flows)).toEqual(['flow-real']);
   });
 
+  it('keeps the text on either side of a role paragraph apart', () => {
+    const flows = parseFlowDocs(
+      '<dt id="flow-a">A</dt><dd>before<p data-role="goal">g</p>after<p data-role="evidence">e</p>tail</dd>'
+    );
+
+    expect(flows['flow-a'].description).toBe('before after tail');
+  });
+
   it('does not mistake tags that only start with dt or p for them', () => {
     const flows = parseFlowDocs('<dtx id="flow-no">No</dtx><dt id="flow-a">A</dt><dd><pre>code</pre> text <p data-role="goal">g</p></dd>');
 
