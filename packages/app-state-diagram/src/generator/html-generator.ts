@@ -745,6 +745,7 @@ function syncDescriptorTable(diagram) {
 }
 
 let latestRegeneration = 0;
+let latestUrlStateApplication = 0;
 
 async function regenerateSvg(labelMode) {
     const regeneration = ++latestRegeneration;
@@ -864,8 +865,10 @@ function autoSelectSizeMode() {
 
 async function applyUrlState(state) {
     isApplyingUrlState = true;
+    const application = ++latestUrlStateApplication;
     try {
         const nextState = state || readUrlState();
+        const explicitSize = normalizeSizeMode(nextState.size);
         const selectedTags = Array.isArray(nextState.tag) ? nextState.tag : [];
         currentDescriptorHash = nextState.hash || '';
         headingOverride = { title: nextState.title || '', doc: nextState.doc || '' };
@@ -882,8 +885,10 @@ async function applyUrlState(state) {
         }
         updateStoryHeading();
 
-        if (nextState.size) {
-            applySizeMode(nextState.size, true);
+        if (explicitSize) {
+            applySizeMode(explicitSize, true);
+        } else {
+            hasExplicitSizeMode = false;
         }
 
         const currentLabelMode = getCurrentLabelMode();
@@ -891,13 +896,12 @@ async function applyUrlState(state) {
         if (labelRadio) labelRadio.checked = true;
         if (currentLabelMode !== nextState.label || wasTagOnlyMode || isTagOnlyMode()) {
             await regenerateSvg(nextState.label);
+            // a newer application ran while this one waited; its state wins
+            if (application !== latestUrlStateApplication) return;
         }
 
-        if (nextState.size) {
-            applySizeMode(nextState.size, true);
-        } else {
-            autoSelectSizeMode();
-        }
+        // an explicit size was applied above, and a redraw re-applies it
+        if (!explicitSize) autoSelectSizeMode();
         applySelectedTagsToDiagram();
         if (currentDescriptorHash) {
             setTimeout(() => {
@@ -910,7 +914,7 @@ ${enable3d ? `        if (typeof window.asd3dApplyMode === 'function' && typeof 
             window.asd3dApplyMode(nextState.mode === '3d');
         }` : ``}
     } finally {
-        isApplyingUrlState = false;
+        if (application === latestUrlStateApplication) isApplyingUrlState = false;
     }
 }
 
