@@ -45,6 +45,7 @@ asd merge base.json partial.json
 | `-m, --mode <mode>` | Output mode: `html`, `svg`, or `dot` |
 | `-w, --watch` | Watch mode with live reload |
 | `--validate` | Validate only, no output |
+| `--no-3d` | Leave the 3D view (press `3` in the page) out of the HTML |
 
 ### Merge Command
 

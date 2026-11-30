@@ -11,6 +11,7 @@ describe('asd HTML output and 3D browse mode', () => {
   let profile: string;
 
   beforeAll(() => {
+    if (!fs.existsSync(cli)) throw new Error('dist/asd.js is missing: run pnpm build before this test');
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asd-cli-'));
     profile = path.join(dir, 'alps.json');
     fs.writeFileSync(
