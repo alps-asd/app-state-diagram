@@ -44,7 +44,8 @@ export const asd3dStyles = `/* 3D browse mode */
 .asd3d-action{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border:2px solid #6f87c0;border-radius:7px;background:rgba(244,248,255,0.92);color:#1c2a4a;font-size:12.5px;font-weight:600;cursor:pointer;font-family:inherit;}
 .asd3d-action:hover{background:#fff;}
 .asd3d-spacer{flex:1;}
-.asd3d-btn:focus-visible,.asd3d-action:focus-visible,.asd3d-mode button:focus-visible,.asd3d-tag:focus-within{outline:2px solid #7aa2ff;outline-offset:2px;}
+.asd3d-btn:focus-visible,.asd3d-action:focus-visible,.asd3d-mode button:focus-visible,.asd3d-tag:focus-within,.asd3d-picker:focus-visible{outline:2px solid #7aa2ff;outline-offset:2px;}
+.asd3d-picker{max-width:220px;padding:4px 8px;border:1px solid rgba(150,170,220,0.4);border-radius:6px;background:rgba(30,42,80,0.6);color:#e7ecf5;font-size:12.5px;}
 .asd3d-inert{pointer-events:none;}
 .asd3d-tip{position:fixed;z-index:5;display:none;max-width:320px;padding:6px 10px;border-radius:8px;background:rgba(13,20,42,0.96);border:1px solid rgba(122,162,255,0.5);color:#eef3ff;font-size:13px;line-height:1.35;pointer-events:none;box-shadow:0 4px 14px rgba(0,0,0,0.4);}
 .asd3d-tip b{font-weight:700;}
@@ -54,8 +55,8 @@ export const asd3dStyles = `/* 3D browse mode */
 .asd3d-action.asd3d-pop{animation:asd3dpop 300ms ease;}
 @keyframes asd3dpop{0%{transform:scale(1);}30%{transform:scale(0.9);}65%{transform:scale(1.09);}100%{transform:scale(1);}}
 @media (prefers-reduced-motion: reduce){.asd3d-action.asd3d-pop{animation:none;}}
-/* settings flyout (toggled with the S key) */
-.asd3d-settings{position:absolute;right:16px;top:58px;z-index:4;display:none;flex-direction:column;gap:11px;padding:12px 14px;border-radius:10px;background:rgba(13,20,42,0.92);border:1px solid rgba(122,162,255,0.45);color:#cdd9f2;font-size:12px;min-width:184px;box-shadow:0 6px 20px rgba(0,0,0,0.4);}
+/* settings flyout (the gear button or the S key) */
+.asd3d-settings{position:absolute;right:16px;top:58px;z-index:4;display:none;flex-direction:column;gap:11px;box-sizing:border-box;padding:12px 14px;border-radius:10px;background:rgba(13,20,42,0.92);border:1px solid rgba(122,162,255,0.45);color:#cdd9f2;font-size:12px;min-width:214px;max-height:calc(100% - 74px);overflow-y:auto;box-shadow:0 6px 20px rgba(0,0,0,0.4);}
 .asd3d-settings.show{display:flex;}
 .asd3d-settings h4{margin:0 0 2px;font-size:12px;font-weight:700;color:#e7ecf5;}
 .asd3d-settings-row{display:flex;flex-direction:column;gap:3px;}
@@ -80,6 +81,8 @@ export function asd3dOverlay(alpsTitle: string): string {
         </span>
         <span id="asd3d-tagbar" class="asd3d-tagbar"></span>
         <span class="asd3d-spacer"></span>
+        <select id="asd3d-picker" class="asd3d-picker" aria-label="Select a state"></select>
+        <button type="button" id="asd3d-settings-btn" class="asd3d-btn" title="Display settings (S)" aria-label="Display settings" aria-controls="asd3d-settings" aria-expanded="false">&#9881;</button>
         <button type="button" id="asd3d-fs" class="asd3d-btn" title="Toggle fullscreen">&#x26F6;</button>
     </div>
     <div class="asd3d-hud" id="asd3d-hud"></div>
@@ -216,6 +219,8 @@ export const asd3dScript = `// ===== 3D Browse Mode =====
     var cardTip = document.getElementById('asd3d-tip');
     var settingsEl = document.getElementById('asd3d-settings');
     var topbarEl = document.querySelector('.asd3d-topbar');
+    var pickerEl = document.getElementById('asd3d-picker');
+    var settingsBtn = document.getElementById('asd3d-settings-btn');
     var speedParticleEl = document.getElementById('asd3d-speed-particle');
     var speedOrbitEl = document.getElementById('asd3d-speed-orbit');
     var orbSizeEl = document.getElementById('asd3d-orb-size');
@@ -1338,7 +1343,7 @@ export const asd3dScript = `// ===== 3D Browse Mode =====
                 s.card.visible = cf > 0.02;
                 if (cf > 0.02 && s.cardBaseScale) {
                     // bud unfurl: ease scale 0.9 -> 1.0 as the card opens
-                    var unf = s.cardShownAt ? Math.min(1, (now - s.cardShownAt) / 280) : 1;
+                    var unf = (s.cardShownAt && !reducedMotion) ? Math.min(1, (now - s.cardShownAt) / 280) : 1;
                     var k = 0.9 + 0.1 * easeInOut(unf);
                     // self-loop feedback: a single smooth bounce so an action that
                     // returns to this same state still visibly reacts to the click
@@ -1595,6 +1600,7 @@ export const asd3dScript = `// ===== 3D Browse Mode =====
 
     function selectNode(node, fromNode) {
         selectedNodeId = node.id;
+        pickerEl.value = node.id;
         cardOpenId = '';   // focus shows the node's form; the card opens on a second click
         noteInteract();
         pinNode(node); // hold it still so the camera lands centered
@@ -1606,21 +1612,37 @@ export const asd3dScript = `// ===== 3D Browse Mode =====
 
     function clearSelection() {
         selectedNodeId = '';
+        pickerEl.value = '';
         cardOpenId = '';
         unpinNode();
         infoPanel.classList.remove('show');
         infoActions.textContent = '';
     }
 
+    // the keyboard way to select a state: one option per node of the current graph
+    function populatePicker(nodes) {
+        pickerEl.textContent = '';
+        var none = document.createElement('option');
+        none.value = '';
+        none.textContent = 'Select a state';
+        pickerEl.appendChild(none);
+        nodes.slice().sort(function (a, b) { return a.id.localeCompare(b.id); }).forEach(function (n) {
+            var option = document.createElement('option');
+            option.value = n.id;
+            option.textContent = n.id + (n.title && n.title !== n.id ? ' \\u2014 ' + n.title : '');
+            pickerEl.appendChild(option);
+        });
+    }
+
     function exitToTable(id) {
-        var row = id && document.getElementById('descriptor-' + id);
-        var link = row && row.querySelector('.descriptor-id-link');
-        if (link) returnFocusEl = link; // close3D focuses it before the row scrolls into view
         close3D();
-        if (id) {
-            setDescriptorHash(id);
-            scrollToDescriptor(id);
-        }
+        if (!id) return;
+        setDescriptorHash(id);
+        scrollToDescriptor(id);
+        // the row is visible only now, so focus can land on its link
+        var row = document.getElementById('descriptor-' + id);
+        var link = row && row.querySelector('.descriptor-id-link');
+        if (link) link.focus({ preventScroll: true });
     }
 
     // ---- status ----
@@ -1771,7 +1793,7 @@ export const asd3dScript = `// ===== 3D Browse Mode =====
         // unmistakable in-place reaction instead: bounce the card and glow now.
         var selfLoop = target.id === selectedNodeId;
         if (selfLoop) {
-            cardPulseAt = performance.now();
+            if (!reducedMotion) cardPulseAt = performance.now();
             window.setTimeout(function () { glowNode(target, btn.color); }, reducedMotion ? 30 : 90);
             return; // stay put — no fly, keep the card exactly where it is
         }
@@ -1917,6 +1939,7 @@ export const asd3dScript = `// ===== 3D Browse Mode =====
         currentNodes = model.nodes;
         nodeById = {};
         model.nodes.forEach(function (n) { nodeById[n.id] = n; });
+        populatePicker(model.nodes);
         clearSelection();
         fitDone = false;
         var data = window.alpsData || {};
@@ -1994,6 +2017,7 @@ export const asd3dScript = `// ===== 3D Browse Mode =====
             introTo = fit * 0.78;    // arrive amongst the cluster
             var camp = graph.camera().position;
             introAz = Math.atan2(camp.x - introCx, camp.z - introCz); // continue from the current heading
+            if (camTween || selectedNodeId) { introStart = 0; return; } // the user already steers the camera
             if (reducedMotion) { placeIntroCamera(introTo, introAz); introStart = 0; return; }
             placeIntroCamera(introFrom, introAz); // jump out to the far start, then ease in
             introStart = performance.now();
@@ -2195,6 +2219,7 @@ export const asd3dScript = `// ===== 3D Browse Mode =====
             graph.width(window.innerWidth);
             graph.height(window.innerHeight);
         }
+        if (settingsEl && settingsEl.classList.contains('show')) placeSettings();
     }
 
     function setBackgroundInert(on) {
@@ -2210,7 +2235,7 @@ export const asd3dScript = `// ===== 3D Browse Mode =====
 
     function getFocusable() {
         return Array.from(overlay.querySelectorAll(
-            'button, input, [href], [tabindex]:not([tabindex="-1"])'
+            'button, input, select, [href], [tabindex]:not([tabindex="-1"])'
         )).filter(function (el) {
             return !el.disabled && el.offsetParent !== null;
         });
@@ -2297,16 +2322,23 @@ export const asd3dScript = `// ===== 3D Browse Mode =====
         }
     }
     var settingsReturnFocus = null;
+    // anchor just below the ACTUAL (possibly wrapped) top bar so the panel never
+    // covers the tag pills / fullscreen button, and keep every row within the viewport
+    function placeSettings() {
+        if (!topbarEl) return;
+        var top = topbarEl.offsetHeight + 8;
+        settingsEl.style.top = top + 'px';
+        settingsEl.style.maxHeight = 'calc(100% - ' + (top + 16) + 'px)';
+    }
     function toggleSettings(force) {
         if (!settingsEl) return;
         var show = (typeof force === 'boolean') ? force : !settingsEl.classList.contains('show');
         settingsEl.classList.toggle('show', show);
         settingsEl.hidden = !show;
+        if (settingsBtn) settingsBtn.setAttribute('aria-expanded', String(show));
         if (show) {
             syncSettingsState();
-            // anchor just below the ACTUAL (possibly wrapped) top bar so the panel
-            // never covers the tag pills / fullscreen button on narrow viewports
-            if (topbarEl) settingsEl.style.top = (topbarEl.offsetHeight + 8) + 'px';
+            placeSettings();
             settingsReturnFocus = document.activeElement;
             var first = [orbSizeEl, ballSpeedEl, speedParticleEl, speedOrbitEl].filter(function (el) { return el && !el.disabled; })[0];
             if (first) first.focus();
@@ -2391,6 +2423,12 @@ export const asd3dScript = `// ===== 3D Browse Mode =====
     exitBtn.addEventListener('click', close3D);
     infoTableBtn.addEventListener('click', function () { exitToTable(selectedNodeId); });
     infoClearBtn.addEventListener('click', clearSelection);
+    settingsBtn.addEventListener('click', function () { toggleSettings(); });
+    pickerEl.addEventListener('change', function () {
+        var node = nodeById[pickerEl.value];
+        if (node) selectNode(node);
+        else clearSelection();
+    });
     window.addEventListener('resize', handleResize);
 
     fsBtn.addEventListener('click', function () {
@@ -2403,24 +2441,25 @@ export const asd3dScript = `// ===== 3D Browse Mode =====
         } catch (e) {}
     });
 
-    // radios, checkboxes and range sliders keep focus after a click; they must not swallow shortcut keys
+    // radios, checkboxes and range sliders keep focus after a click; they must not swallow shortcut keys.
+    // A select does: typing jumps to a matching option.
     var TEXT_INPUT_TYPES = /^(text|search|email|url|tel|password|number)$/;
     function isTyping(el) {
         var tag = (el && el.tagName) || '';
-        return tag === 'TEXTAREA' || (tag === 'INPUT' && TEXT_INPUT_TYPES.test(el.type || ''));
+        return tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'INPUT' && TEXT_INPUT_TYPES.test(el.type || ''));
     }
 
     document.addEventListener('keydown', function (e) {
         var toggleKey = e.key === '3' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey;
         if (!active) {
-            if (toggleKey && !isTyping(e.target) && e.target.tagName !== 'SELECT') {
+            if (toggleKey && !isTyping(e.target)) {
                 e.preventDefault();
                 open3D();
             }
             return;
         }
         var isEsc = e.key === 'Escape';
-        if (isEsc || toggleKey) {
+        if (isEsc || (toggleKey && !isTyping(e.target))) {
             if (isEsc && document.fullscreenElement) return; // browser exits fullscreen first
             e.preventDefault();
             // with a card open, jump to that descriptor's row in the 2D table;
