@@ -16054,11 +16054,8 @@ async function applyUrlState(state) {
             if (application !== latestUrlStateApplication) return;
         }
 
-        if (explicitSize) {
-            applySizeMode(explicitSize, true);
-        } else {
-            autoSelectSizeMode();
-        }
+        // an explicit size was applied above, and a redraw re-applies it
+        if (!explicitSize) autoSelectSizeMode();
         applySelectedTagsToDiagram();
         if (currentDescriptorHash) {
             setTimeout(() => {
