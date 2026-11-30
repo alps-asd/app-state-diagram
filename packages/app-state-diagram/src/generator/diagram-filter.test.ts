@@ -7,7 +7,8 @@ const profile: AlpsDocument = {
       { id: 'name', title: 'Name' },
       { id: 'query', title: 'Search query' },
       { id: 'secret', title: 'Unrelated data' },
-      { id: 'Home', descriptor: [{ href: '#goList' }, { href: '#goAdmin' }, { href: '#name' }, { id: 'nick', title: 'Nickname' }, { rel: 'ignored' }] },
+      { id: 'Home', descriptor: [{ href: '#goList' }, { href: '#goAdmin' }, { href: '#name' }, { id: 'nick', title: 'Nickname' }, { rel: 'ignored' }, { href: 'common.json#shared', id: 'shared' }] },
+      { id: 'shared', title: 'Shared data' },
       { id: 'List', descriptor: [{ href: '#goHome' }, { href: '#doSearch' }] },
       { id: 'Admin', descriptor: [{ id: 'goHome' }] },
       { id: 'goList', type: 'safe', rt: '#List', tag: 'flow-browse' },
@@ -58,7 +59,7 @@ describe('collectVisibleDiagram', () => {
 describe('collectStoryDescriptorIds', () => {
   it('lists shown states and transitions with their parameters and data', () => {
     expect(storyIds(['goList', 'doSearch'])).toEqual([
-      'Home', 'List', 'doSearch', 'goHome', 'goList', 'name', 'nick', 'query',
+      'Home', 'List', 'doSearch', 'goHome', 'goList', 'name', 'nick', 'query', 'shared',
     ]);
   });
 
@@ -70,7 +71,46 @@ describe('collectStoryDescriptorIds', () => {
     expect(ids).not.toContain('secret');
   });
 
+  it('is empty for a profile without descriptors', () => {
+    expect([...collectStoryDescriptorIds({ alps: {} }, { states: [], transitionEntries: [] })]).toEqual([]);
+  });
+
   it('is empty when nothing is shown', () => {
     expect(storyIds(['secret'])).toEqual([]);
+  });
+});
+
+describe('collectStoryDescriptorIds with an id-only reference after the full definition', () => {
+  const ordered: AlpsDocument = {
+    alps: {
+      descriptor: [
+        { id: 'goSearch', type: 'safe', rt: '#Home', descriptor: [{ href: '#query' }] },
+        { id: 'Home', descriptor: [{ id: 'goSearch' }] },
+        { id: 'query', title: 'Search query' },
+      ],
+    },
+  };
+
+  it('keeps the complete definition, so its parameters stay in the story', () => {
+    const diagram = collectVisibleDiagram(ordered, null);
+
+    expect([...collectStoryDescriptorIds(ordered, diagram)].sort()).toEqual(['Home', 'goSearch', 'query']);
+  });
+});
+
+describe('collectStoryDescriptorIds with an inline reference as wide as the definition', () => {
+  it('lets the top-level definition win, so a transition the diagram does not show stays out', () => {
+    const doc: AlpsDocument = {
+      alps: {
+        descriptor: [
+          { id: 'Home', descriptor: [{ id: 'goAdmin', title: 'To admin', tag: 'x' }] },
+          { id: 'goAdmin', type: 'safe', rt: '#Admin' },
+          { id: 'Admin' },
+        ],
+      },
+    };
+    const shown = { states: [doc.alps.descriptor![0]], transitionEntries: [] };
+
+    expect([...collectStoryDescriptorIds(doc, shown)]).toEqual(['Home']);
   });
 });

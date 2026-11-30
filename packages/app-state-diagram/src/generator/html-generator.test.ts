@@ -119,9 +119,39 @@ describe('generateHtml descriptor table', () => {
   it('wraps the Semantic Descriptors table in an open details element', () => {
     const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
 
-    expect(html).toContain('<details id="descriptor-table" open>');
-    expect(html).toContain('<summary>Semantic Descriptors</summary>');
+    expect(html).toContain('<details id="semantic-descriptors" open>');
+    expect(html).toContain('<summary><h2>Semantic Descriptors</h2></summary>');
     expect(html).toContain('</table>\n</details>');
+  });
+
+  it('opens the table only for a click, not when the URL state replays the hash', () => {
+    const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
+
+    expect(html).toContain('function scrollToDescriptor(id, reveal = true)');
+    expect(html.match(/scrollToDescriptor\(currentDescriptorHash, false\)/g)).toHaveLength(2);
+  });
+
+  it('reveals a hidden row when a link to it is followed', () => {
+    const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
+
+    expect(html.match(/targetRow\.hidden = false;/g)).toHaveLength(2);
+  });
+
+  it('drops the result of a diagram regeneration that a newer one superseded', () => {
+    const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
+
+    expect(html).toContain('const regeneration = ++latestRegeneration;');
+    expect(html).toContain('if (regeneration !== latestRegeneration) return;');
+  });
+
+  it('colors the diagram and marks table rows by tag only when Show selected tags only is off', () => {
+    const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
+
+    expect(html).toContain('if (isTagOnlyMode()) return;\n        colorDiagram(false);\n        markRows(true);');
+    expect(html).toContain('if (!isTagOnlyMode()) colorDiagram(true);');
+    expect(html).toContain("const row = document.getElementById('descriptor-' + id);");
+    expect(html).not.toContain('tr:has(a[href=');
+    expect(html).toContain('markRows(false);');
   });
 
   it('embeds the diagram filter functions the page calls', () => {

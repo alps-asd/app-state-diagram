@@ -166,7 +166,8 @@ td a:hover{text-decoration:underline;}
 #story-heading h2{margin-top:0;}
 #story-goal::before{content:"Goal: ";font-weight:600;}
 #story-evidence::before{content:"Evidence: ";font-weight:600;}
-#descriptor-table > summary{cursor:pointer;font-size:1.5em;font-weight:600;line-height:1.25;margin:24px 0 16px;padding-bottom:0.3em;border-bottom:1px solid #eaecef;}
+#semantic-descriptors > summary{cursor:pointer;margin:24px 0 16px;padding-bottom:0.3em;border-bottom:1px solid #eaecef;}
+#semantic-descriptors > summary h2{display:inline;margin:0;border:0;}
 /* Meta container for def, rt, tag */
 .meta-container{display:flex;flex-direction:column;gap:4px;}
 .meta-container br{display:none;}
@@ -187,11 +188,12 @@ ${enable3d ? asd3dStyles : ''}
 window.alpsRelationships = ${escapeJsonForScript(relationships)};
 
 // Scroll to descriptor row and highlight it
-function scrollToDescriptor(id) {
+function scrollToDescriptor(id, reveal = true) {
     const targetRow = document.getElementById('descriptor-' + id);
     if (targetRow) {
         const details = targetRow.closest('details');
-        if (details) details.open = true;
+        if (details && reveal) details.open = true;
+        if (reveal) targetRow.hidden = false;
         targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
         targetRow.style.backgroundColor = '#ffffd0';
         setTimeout(() => {
@@ -257,6 +259,7 @@ document.addEventListener('DOMContentLoaded', function() {
             if (targetRow) setDescriptorHash(id);
 
             if (targetRow && targetRow !== currentRow) {
+                targetRow.hidden = false;
                 targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 targetRow.style.backgroundColor = '#ffffd0';
                 setTimeout(() => {
@@ -496,15 +499,26 @@ const changeColorByTitle = (titleOrClass, newNodeColor, newEdgeColor, highlight 
 };
 
 const setupTagEventListener = (eventName, ids, color, defaultColor = 'lightgrey', defaultEdgeColor = 'black') => {
-    const changeColor = (useDefault) => {
+    const colorDiagram = (useDefault) => {
         ids.forEach(id => {
             changeColorByTitle(id, useDefault ? defaultColor : color, useDefault ? defaultEdgeColor : color, !useDefault);
-            const row = document.querySelector('tr:has(a[href="#' + id + '"])');
-            if (row) row.style.backgroundColor = useDefault ? '' : '#fffde7';
         });
     };
-    document.addEventListener('tagon-' + eventName, () => changeColor(false));
-    document.addEventListener('tagoff-' + eventName, () => changeColor(true));
+    const markRows = (marked) => {
+        ids.forEach(id => {
+            const row = document.getElementById('descriptor-' + id);
+            if (row) row.style.backgroundColor = marked ? '#fffde7' : '';
+        });
+    };
+    document.addEventListener('tagon-' + eventName, () => {
+        if (isTagOnlyMode()) return;
+        colorDiagram(false);
+        markRows(true);
+    });
+    document.addEventListener('tagoff-' + eventName, () => {
+        if (!isTagOnlyMode()) colorDiagram(true);
+        markRows(false);
+    });
 };
 
 const isTagOnlyMode = () => {
@@ -701,7 +715,7 @@ function escapeHtmlAttr(s) {
     return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-const descriptorTable = document.getElementById('descriptor-table');
+const descriptorTable = document.getElementById('semantic-descriptors');
 let isStoryView = false;
 
 function syncDescriptorTable(diagram) {
@@ -716,7 +730,10 @@ function syncDescriptorTable(diagram) {
     isStoryView = storyView;
 }
 
+let latestRegeneration = 0;
+
 async function regenerateSvg(labelMode) {
+    const regeneration = ++latestRegeneration;
     const svgGraph = document.getElementById('svg-graph');
     svgGraph.innerHTML = '<p>Regenerating diagram...</p>';
 
@@ -728,6 +745,7 @@ async function regenerateSvg(labelMode) {
             return;
         }
         const vizInstance = await Viz.instance();
+        if (regeneration !== latestRegeneration) return;
         const svgString = vizInstance.renderString(generateDotFromDiagram(diagram, labelMode), { format: 'svg' });
         svgGraph.innerHTML = svgString;
         setupSvgEventHandlers();
@@ -738,7 +756,7 @@ async function regenerateSvg(labelMode) {
             autoSelectSizeMode();
         }
         if (currentDescriptorHash) {
-            setTimeout(() => scrollToDescriptor(currentDescriptorHash), 0);
+            setTimeout(() => scrollToDescriptor(currentDescriptorHash, false), 0);
         }
     } catch (error) {
         console.error('Error regenerating SVG:', error);
@@ -868,7 +886,7 @@ async function applyUrlState(state) {
         }
         applySelectedTagsToDiagram();
         if (currentDescriptorHash) {
-            setTimeout(() => scrollToDescriptor(currentDescriptorHash), 0);
+            setTimeout(() => scrollToDescriptor(currentDescriptorHash, false), 0);
         }
 ${enable3d ? `        if (typeof window.asd3dApplyMode === 'function' && typeof nextState.mode !== 'undefined') {
             window.asd3dApplyMode(nextState.mode === '3d');
