@@ -143,14 +143,13 @@ describe('generateHtml descriptor table', () => {
     expect(html).toContain('if (regeneration !== latestRegeneration) return;');
   });
 
-  it('colors the diagram by tag only when Show selected tags only is off, but still marks table rows', () => {
+  it('colors the diagram and marks table rows by tag only when Show selected tags only is off', () => {
     const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
 
-    expect(html).toContain('if (!isTagOnlyMode()) colorDiagram(false);');
+    expect(html).toContain('if (isTagOnlyMode()) return;\n        colorDiagram(false);\n        markRows(true);');
     expect(html).toContain('if (!isTagOnlyMode()) colorDiagram(true);');
     expect(html).toContain("const row = document.getElementById('descriptor-' + id);");
     expect(html).not.toContain('tr:has(a[href=');
-    expect(html).toContain('markRows(true);');
     expect(html).toContain('markRows(false);');
   });
 

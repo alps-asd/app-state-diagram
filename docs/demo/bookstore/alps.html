@@ -1452,7 +1452,8 @@ const setupTagEventListener = (eventName, ids, color, defaultColor = 'lightgrey'
         });
     };
     document.addEventListener('tagon-' + eventName, () => {
-        if (!isTagOnlyMode()) colorDiagram(false);
+        if (isTagOnlyMode()) return;
+        colorDiagram(false);
         markRows(true);
     });
     document.addEventListener('tagoff-' + eventName, () => {
