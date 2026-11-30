@@ -137,6 +137,20 @@ describe('generateHtml descriptor table', () => {
     expect(html.match(/targetRow\.hidden = false;/g)).toHaveLength(2);
   });
 
+  it('shows the row the URL hash names when the URL state is applied, not when a tag change redraws the diagram', () => {
+    const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
+
+    expect(html).toContain("if (hashRow) hashRow.hidden = false;\n                scrollToDescriptor(currentDescriptorHash, false);");
+    expect(html).toContain('setTimeout(() => scrollToDescriptor(currentDescriptorHash, false), 0);');
+    expect(html.match(/hashRow\.hidden = false/g)).toHaveLength(1);
+  });
+
+  it('treats a hash that does not decode as no hash', () => {
+    const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
+
+    expect(html).toContain("try {\n        return decodeURIComponent(window.location.hash.substring(1));\n    } catch (error) {\n        return '';\n    }");
+  });
+
   it('drops the result of a diagram regeneration that a newer one superseded', () => {
     const html = generateHtml(doc, '<svg></svg>', '', 'botanical', false);
 

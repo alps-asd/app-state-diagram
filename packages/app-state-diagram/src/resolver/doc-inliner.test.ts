@@ -223,6 +223,27 @@ describe('readExternalDoc', () => {
     expect(readExternalDoc(dir, 'big.md')).toBeUndefined();
     expect(readExternalDoc(dir, 'fits.md')).toHaveLength(MAX_EXTERNAL_DOC_BYTES);
   });
+
+  it('drops a leading front matter block and keeps documents without a closed one', () => {
+    const cases: Array<[string, string]> = [
+      ['---\nlayout: default\ntitle: "Order"\n---\n# Order\n', '# Order\n'],
+      ['---\r\nlayout: default\r\n---\r\n# Order\r\n', '# Order\r\n'],
+      ['---\n---\n# Order\n', '# Order\n'],
+      ['---\n---\n# Order\n\n---\nDetails\n', '# Order\n\n---\nDetails\n'],
+      ['---\nlayout: default\n---', ''],
+      ['---\n', '---\n'],
+      ['---', '---'],
+      ['---\nnot closed\n# Order\n', '---\nnot closed\n# Order\n'],
+      ['# Order\n\n---\nlayout: default\n---\n', '# Order\n\n---\nlayout: default\n---\n'],
+    ];
+    for (const [content, expected] of cases) {
+      fs.writeFileSync(path.join(dir, 'fm.md'), content);
+      expect(readExternalDoc(dir, 'fm.md')).toBe(expected);
+    }
+    fs.writeFileSync(path.join(dir, 'fm.md'), '---\nlayout: default\n---\n# Order\n');
+    const inlined = inlineExternalDocs(json({ descriptor: [{ id: 'Order', doc: { href: 'fm.md' } }] }), dir).content;
+    expect(JSON.parse(inlined).alps.descriptor[0].doc.value).toBe('# Order\n');
+  });
 });
 
 describe('resolveSafeLocalPath', () => {

@@ -374,7 +374,12 @@ const getTagsFromValues = (values) => {
 };
 
 const getCurrentHash = () => {
-    return window.location.hash ? decodeURIComponent(window.location.hash.substring(1)) : '';
+    if (!window.location.hash) return '';
+    try {
+        return decodeURIComponent(window.location.hash.substring(1));
+    } catch (error) {
+        return '';
+    }
 };
 
 const getCurrentLabelMode = () => {
@@ -895,7 +900,11 @@ async function applyUrlState(state) {
         }
         applySelectedTagsToDiagram();
         if (currentDescriptorHash) {
-            setTimeout(() => scrollToDescriptor(currentDescriptorHash, false), 0);
+            setTimeout(() => {
+                const hashRow = document.getElementById('descriptor-' + currentDescriptorHash);
+                if (hashRow) hashRow.hidden = false;
+                scrollToDescriptor(currentDescriptorHash, false);
+            }, 0);
         }
 ${enable3d ? `        if (typeof window.asd3dApplyMode === 'function' && typeof nextState.mode !== 'undefined') {
             window.asd3dApplyMode(nextState.mode === '3d');

@@ -93,9 +93,13 @@ export function resolveSafeLocalPath(baseDir: string, href: string): string | un
   return abs;
 }
 
+/** A leading YAML front matter block: a `---` line, optional lines, and a closing `---` line */
+const FRONT_MATTER = /^---\r?\n(?:[\s\S]*?\r?\n)??---[ \t]*(?:\r?\n|$)/;
+
 /**
- * Read the content of a local doc file linked by doc.href, or undefined
- * when the href is unsafe, remote, or does not point to a readable file.
+ * Read the content of a local doc file linked by doc.href, without its
+ * leading front matter, or undefined when the href is unsafe, remote, or
+ * does not point to a readable file.
  *
  * The content ends up in generated HTML and shared editor URLs, so only
  * documentation is read: a text/markup extension, no hidden path segment
@@ -115,7 +119,7 @@ export function readExternalDoc(baseDir: string, href: string | undefined): stri
     if (!stat.isFile() || stat.size > MAX_EXTERNAL_DOC_BYTES) {
       return undefined;
     }
-    return fs.readFileSync(docPath, 'utf-8');
+    return fs.readFileSync(docPath, 'utf-8').replace(FRONT_MATTER, '');
   } catch {
     return undefined;
   }
