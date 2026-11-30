@@ -22,7 +22,7 @@ packages/app-state-diagram/src/generator/html-generator.ts     # generateHtml():
 | `asd3dOverlay(safeAlpsTitle)` | `string` function | the overlay markup (topbar, HUD, settings panel, info panel, canvas) |
 | `asd3dScript` | `string` (template literal) | the entire browse-mode JS as one IIFE |
 
-`html-generator.ts` owns the integration contract: the `--3d` opt-in flag, the `mode=3d`
+`html-generator.ts` owns the integration contract: the `--no-3d` opt-out flag (`--3d` is still accepted and does nothing), the `mode=3d`
 URL state (`readUrlState` / `collectUrlState` / `replaceUrlState` / `applyUrlState`), and
 the unconditional Viz.js `<script>` for 2D. The 2D page has no visible 3D control: the `3`
 key (handled in `asd3dScript`) or `?mode=3d` enters 3D; `3` or Esc returns to 2D.
@@ -64,10 +64,10 @@ certainly typed a backtick or `${` inside the JS.
 # build (tsc only; required before generating)
 pnpm --filter @alps-asd/app-state-diagram build
 
-# generate a demo HTML to inspect (--3d is required to embed 3D browse mode; default theme = botanical)
-node packages/app-state-diagram/dist/asd.js --3d docs/demo/amazon/alps.json -o /tmp/asd3d.html
+# generate a demo HTML to inspect (3D browse mode is embedded by default, --no-3d leaves it out; default theme = botanical)
+node packages/app-state-diagram/dist/asd.js docs/demo/amazon/alps.json -o /tmp/asd3d.html
 # cosmos theme
-node packages/app-state-diagram/dist/asd.js --3d --theme cosmos docs/demo/amazon/alps.json -o /tmp/asd3d-cosmos.html
+node packages/app-state-diagram/dist/asd.js --theme cosmos docs/demo/amazon/alps.json -o /tmp/asd3d-cosmos.html
 
 # tests — must stay green (currently 127: 86 app + 41 mcp)
 pnpm test

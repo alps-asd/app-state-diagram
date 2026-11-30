@@ -59,6 +59,9 @@ asd [options] <profile.json|profile.xml>
 | `--label <mode>` | Label mode: `id` (default) or `title` |
 | `--validate` | Validate ALPS profile only |
 | `-e, --echo` | Output to stdout |
+| `--no-3d` | Leave the 3D view out of the HTML (it loads its libraries from a CDN when opened) |
+
+Generated HTML pages include a 3D view of the diagram. Press `3` (or open `?mode=3d`) to enter it, `3` or Esc to leave. `--3d` is still accepted and does nothing.
 
 ### Subcommands
 
