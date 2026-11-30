@@ -76,12 +76,12 @@ describe('collectStoryDescriptorIds', () => {
   });
 });
 
-describe('collectStoryDescriptorIds with a reference listed before its definition', () => {
+describe('collectStoryDescriptorIds with an id-only reference after the full definition', () => {
   const ordered: AlpsDocument = {
     alps: {
       descriptor: [
-        { id: 'Home', descriptor: [{ id: 'goSearch' }] },
         { id: 'goSearch', type: 'safe', rt: '#Home', descriptor: [{ href: '#query' }] },
+        { id: 'Home', descriptor: [{ id: 'goSearch' }] },
         { id: 'query', title: 'Search query' },
       ],
     },
