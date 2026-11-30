@@ -12,8 +12,7 @@ import { MAX_EXTERNAL_DOC_BYTES, resolveSafeLocalPath } from '../resolver/doc-in
 import type { FlowDocs } from './story-heading';
 
 const REMOTE_HREF = /^[a-z][a-z0-9+.-]*:/i;
-const ID_ATTRIBUTE = /(?:^|\s)id\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
-const ROLE_ATTRIBUTE = /(?:^|\s)data-role\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
+const ATTRIBUTE = /([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
 const BLOCK_TAG = /^<\/?(?:p|br|div|li|ul|ol|dl|dd|dt|h[1-6])(?![a-z0-9])/i;
 const DD_OPEN = /\s*<dd(?![a-z0-9])[^>]*>/iy;
 
@@ -61,6 +60,11 @@ function plainText(html: string): string {
     .trim();
 }
 
+/** Same length as the input, so indexes found in it also address the original text. */
+function asciiLower(text: string): string {
+  return text.replace(/[A-Z]/g, letter => String.fromCharCode(letter.charCodeAt(0) + 32));
+}
+
 function findTag(html: string, name: string, from: number): number {
   const needle = '<' + name;
   for (let at = html.indexOf(needle, from); at >= 0; at = html.indexOf(needle, at + 1)) {
@@ -69,9 +73,12 @@ function findTag(html: string, name: string, from: number): number {
   return -1;
 }
 
-function attribute(pattern: RegExp, attributes: string): string | undefined {
-  const match = attributes.match(pattern);
-  return match ? (match[1] ?? match[2] ?? match[3]) : undefined;
+function attribute(attributes: string, name: string): string | undefined {
+  ATTRIBUTE.lastIndex = 0;
+  for (let match = ATTRIBUTE.exec(attributes); match; match = ATTRIBUTE.exec(attributes)) {
+    if (match[1].toLowerCase() === name) return match[2] ?? match[3] ?? match[4];
+  }
+  return undefined;
 }
 
 interface DdParts {
@@ -81,23 +88,24 @@ interface DdParts {
 }
 
 function splitDd(dd: string): DdParts {
+  const lower = asciiLower(dd);
   const roles: Record<string, string> = {};
   let rest = '';
   let pos = 0;
   for (;;) {
-    const open = findTag(dd, 'p', pos);
+    const open = findTag(lower, 'p', pos);
     const openEnd = open < 0 ? -1 : dd.indexOf('>', open);
     if (openEnd < 0) {
       rest += dd.slice(pos);
       break;
     }
-    const role = attribute(ROLE_ATTRIBUTE, dd.slice(open + 2, openEnd));
+    const role = attribute(dd.slice(open + 2, openEnd), 'data-role')?.toLowerCase();
     if (role !== 'goal' && role !== 'evidence') {
       rest += dd.slice(pos, openEnd + 1);
       pos = openEnd + 1;
       continue;
     }
-    const close = dd.indexOf('</p>', openEnd + 1);
+    const close = lower.indexOf('</p>', openEnd + 1);
     if (close < 0) {
       rest += dd.slice(pos);
       break;
@@ -117,23 +125,24 @@ export function vocabularyHref(alpsData: AlpsDocument): string | null {
   const href =
     links.find(l => l.rel === 'tag' && l.href)?.href ??
     (Array.isArray(ext) ? ext : []).find(e => e?.id === 'tag-vocabulary' && e.href)?.href;
-  if (!href || REMOTE_HREF.test(href)) return null;
+  if (typeof href !== 'string' || !href || REMOTE_HREF.test(href)) return null;
   return href.split('#')[0] || null;
 }
 
 /** flow-* entries of vocabulary HTML: the dt text is the title, the dd carries description, goal and evidence. */
 export function parseFlowDocs(html: string): FlowDocs {
   const text = stripComments(html);
+  const lower = asciiLower(text);
   const flows: FlowDocs = {};
   let pos = 0;
   let ddCloses = true;
   for (;;) {
-    const open = findTag(text, 'dt', pos);
+    const open = findTag(lower, 'dt', pos);
     const openEnd = open < 0 ? -1 : text.indexOf('>', open);
-    const close = openEnd < 0 ? -1 : text.indexOf('</dt>', openEnd + 1);
+    const close = openEnd < 0 ? -1 : lower.indexOf('</dt>', openEnd + 1);
     if (close < 0) break;
     pos = close + 5;
-    const id = attribute(ID_ATTRIBUTE, text.slice(open + 3, openEnd));
+    const id = attribute(text.slice(open + 3, openEnd), 'id');
     if (!id || !id.startsWith('flow-')) continue;
 
     let dd: DdParts = { description: '', goal: '', evidence: '' };
@@ -141,11 +150,12 @@ export function parseFlowDocs(html: string): FlowDocs {
     const ddOpen = ddCloses ? DD_OPEN.exec(text) : null;
     if (ddOpen) {
       const ddStart = pos + ddOpen[0].length;
-      const ddEnd = text.indexOf('</dd>', ddStart);
+      const ddEnd = lower.indexOf('</dd>', ddStart);
       if (ddEnd < 0) {
         ddCloses = false;
       } else {
         dd = splitDd(text.slice(ddStart, ddEnd));
+        pos = ddEnd + 5;
       }
     }
     flows[id] = { title: plainText(text.slice(openEnd + 1, close)), ...dd };

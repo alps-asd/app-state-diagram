@@ -82,6 +82,25 @@ describe('parseFlowDocs edge cases', () => {
     });
   });
 
+  it('reads tags and attributes in any letter case', () => {
+    const flows = parseFlowDocs(
+      `<DT ID='flow-a'>A</DT><DD>desc <P DATA-ROLE="Goal">G</P><p data-role=EVIDENCE>E</P></DD><dt id="flow-b">B</DT><dd>two</DD>`
+    );
+
+    expect(flows).toEqual({
+      'flow-a': { title: 'A', description: 'desc', goal: 'G', evidence: 'E' },
+      'flow-b': { title: 'B', description: 'two', goal: '', evidence: '' },
+    });
+  });
+
+  it('takes the id attribute, not an id= inside another attribute value, and does not parse a dt nested in a dd', () => {
+    const flows = parseFlowDocs(
+      '<dt title="see id=flow-evil here" id="flow-real">Real</dt><dd>outer <dt id="flow-nested">Nested</dt><dd>inner</dd> tail</dd>'
+    );
+
+    expect(Object.keys(flows)).toEqual(['flow-real']);
+  });
+
   it('does not mistake tags that only start with dt or p for them', () => {
     const flows = parseFlowDocs('<dtx id="flow-no">No</dtx><dt id="flow-a">A</dt><dd><pre>code</pre> text <p data-role="goal">g</p></dd>');
 
@@ -90,7 +109,12 @@ describe('parseFlowDocs edge cases', () => {
 
   it('parses a hostile vocabulary in linear time', () => {
     const size = 400_000;
-    const hostile = ['<dt '.repeat(size / 4), '<dt id="flow-x">' + '<'.repeat(size), '<dt id="flow-y">y</dt><dd>' + '<p '.repeat(size / 3)];
+    const hostile = [
+      '<dt '.repeat(size / 4),
+      '<dt id="flow-x">' + '<'.repeat(size),
+      '<dt id="flow-y">y</dt><dd>' + '<p '.repeat(size / 3),
+      '<dt id="flow-a">a</dt><dd>x'.repeat(size / 26) + '</dd>',
+    ];
     const started = Date.now();
 
     hostile.forEach(html => parseFlowDocs(html));
@@ -118,6 +142,11 @@ describe('vocabularyHref', () => {
   it('ignores an ext that is not a list and entries that are not objects', () => {
     expect(vocabularyHref(profile({ ext: { id: 'tag-vocabulary', href: 'tags.html' } as any }))).toBeNull();
     expect(vocabularyHref(profile({ ext: [null as any, { id: 'tag-vocabulary', href: 'tags.html' }] }))).toBe('tags.html');
+  });
+
+  it('ignores a href that is not a string', () => {
+    expect(vocabularyHref(profile({ link: [{ rel: 'tag', href: 123 as any }] }))).toBeNull();
+    expect(vocabularyHref(profile({ ext: [{ id: 'tag-vocabulary', href: {} as any }] }))).toBeNull();
   });
 
   it('returns null for a remote vocabulary, a link without href, or none', () => {
