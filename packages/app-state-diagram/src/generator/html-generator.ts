@@ -425,6 +425,8 @@ const collectUrlState = () => {
         label: getCurrentLabelMode(),
         size: getCurrentSizeMode(),
         ${enable3d ? `mode: (typeof window.asd3dIsActive === 'function' && window.asd3dIsActive()) ? '3d' : '',` : `mode: '',`}
+        title: headingOverride.title,
+        doc: headingOverride.doc,
         hash: currentDescriptorHash || getCurrentHash()
     };
 };
@@ -445,6 +447,13 @@ const replaceUrlState = (state) => {
     } else {
         url.searchParams.delete('label');
     }
+    ['title', 'doc'].forEach(key => {
+        if (state[key]) {
+            url.searchParams.set(key, state[key]);
+        } else {
+            url.searchParams.delete(key);
+        }
+    });
     const size = normalizeSizeMode(state.size);
     if (size) {
         url.searchParams.set('size', size);

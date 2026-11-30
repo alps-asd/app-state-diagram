@@ -194,6 +194,13 @@ describe('generateHtml story heading', () => {
     expect(html).toContain('\\u003c/script\\u003e');
   });
 
+  it('reports the heading override in the URL state it publishes', () => {
+    const html = generateHtml(tagged, '<svg></svg>', '');
+
+    expect(html).toContain('title: headingOverride.title,');
+    expect(html).toContain("['title', 'doc'].forEach(key => {");
+  });
+
   it('defaults to no flows', () => {
     expect(generateHtml(tagged, '<svg></svg>', '')).toContain('const flowDocs = {};');
   });
