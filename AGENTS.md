@@ -39,7 +39,7 @@ pnpm --filter @alps-asd/app-state-diagram test
 pnpm --filter @alps-asd/mcp test
 
 # Run a single test file
-npx jest packages/app-state-diagram/src/generator/dot-generator.test.ts
+pnpm --filter @alps-asd/app-state-diagram exec jest src/generator/dot-generator.test.ts
 
 # MCP TypeScript watch
 pnpm --filter @alps-asd/mcp dev
@@ -137,4 +137,4 @@ The HTML generator duplicates DOT generation logic in embedded JavaScript for br
 
 ## Known Issues
 
-- Japanese (CJK) edge labels in the HTML diagram can run past the SVG's right edge. The SVG fits its container and keeps the `viewBox` Graphviz computed; the rendered text is wider (BeMart profile, "カートを見る" and "購入完了を見る"; the same in 2.1.0 and 2.2.2). The cause is thought to be that the browser's Viz.js (Graphviz in WebAssembly) has no Pango and estimates text widths; not confirmed. A possible future fix: use a local Graphviz (`dot`) for layout when one is available, as `-f svg` already does.
+- Japanese (CJK) edge labels in the HTML diagram can run past the SVG's right edge. The SVG fits its container and keeps the `viewBox` Graphviz computed; the rendered text is wider (BeMart profile, "カートを見る" and "購入完了を見る"; the same in 2.1.0 and 2.2.2). The cause is thought to be that the browser's Viz.js (Graphviz in WebAssembly) has no Pango and estimates text widths; not confirmed. A local Graphviz (`dot`) helps only where the CLI draws the SVG (`-f svg` already prefers it); the HTML page redraws in the browser on every tag or label change, so a fix there needs another way, for example a local `dot` behind `asd -w` or wider label estimates.
