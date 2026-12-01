@@ -24,3 +24,6 @@
 ## Commit & Pull Request Guidelines
 - Commit messages follow short, imperative summaries similar to `git log` (e.g., “Improve watch mode initialization”). Group related changes per commit when practical.
 - PRs should include: a concise description of the change, links to related issues, test evidence (`pnpm -r test` or equivalents), and notes on documentation or generated output updates. Provide screenshots or sample outputs when UI/docs behavior changes.
+
+## Known Issues
+- Japanese (CJK) edge labels in the HTML diagram can run past the SVG's right edge. The SVG fits its container and keeps the `viewBox` Graphviz computed; the rendered text is wider (BeMart profile, "カートを見る" and "購入完了を見る"; the same in 2.1.0 and 2.2.2). The cause is thought to be that viz.js (Graphviz in WebAssembly) has no Pango and estimates text widths; not confirmed. A possible future fix: lay out with a local Graphviz (`dot`) when the CLI runs where one is installed.

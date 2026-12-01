@@ -109,3 +109,7 @@ Prefers local `dot` command (better multibyte support), falls back to WASM-based
 | safe | #00A86B | `goXxx` |
 | unsafe | #FF4136 | `doXxx` |
 | idempotent | #D4A000 | `doXxx` |
+
+## Known Issues
+
+- Japanese (CJK) edge labels in the HTML diagram can run past the SVG's right edge. The SVG fits its container and keeps the `viewBox` Graphviz computed; the rendered text is wider (BeMart profile, "カートを見る" and "購入完了を見る"; the same in 2.1.0 and 2.2.2). The cause is thought to be that viz.js (Graphviz in WebAssembly) has no Pango and estimates text widths; not confirmed. A possible future fix: lay out with a local Graphviz (`dot`) when the CLI runs where one is installed.
