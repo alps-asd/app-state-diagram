@@ -42,7 +42,7 @@ asd merge base.json partial.json
 | Option | Description |
 |--------|-------------|
 | `-o, --output <file>` | Output file path |
-| `-m, --mode <mode>` | Output mode: `html`, `svg`, or `dot` |
+| `-f, --format <format>` | Output format: `html` (default), `svg`, `dot`, `mermaid` |
 | `-w, --watch` | Watch mode with live reload |
 | `--tag <tags>` | Only the parts tagged with any of these tags (space or comma separated). `svg`, `dot` and `mermaid` only |
 | `--validate` | Validate only, no output |
