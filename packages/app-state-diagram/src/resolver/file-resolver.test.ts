@@ -29,7 +29,8 @@ describe('FileResolver external href', () => {
   });
 
   it('takes the external id when the local descriptor has none', async () => {
-    expect(await resolve([{ href: 'ext.json#shared' }])).toEqual([
+    expect(await resolve([{ href: 'ext.json#shared' }, { id: '', href: 'ext.json#shared' }])).toEqual([
+      { id: 'shared', href: 'ext.json#shared', type: 'safe', rt: '#Cart', tag: 'cart' },
       { id: 'shared', href: 'ext.json#shared', type: 'safe', rt: '#Cart', tag: 'cart' },
     ]);
   });

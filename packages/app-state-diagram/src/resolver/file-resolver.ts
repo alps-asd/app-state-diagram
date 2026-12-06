@@ -48,7 +48,7 @@ export class FileResolver {
       const external = await this.resolveExternalReference(descriptor.href);
       if (external) {
         // Local "#id" references must still match, so the local id wins.
-        Object.assign(resolved, external, { id: descriptor.id ?? external.id, href: descriptor.href });
+        Object.assign(resolved, external, { id: descriptor.id || external.id, href: descriptor.href });
       }
     }
 
