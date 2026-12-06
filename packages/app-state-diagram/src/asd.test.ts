@@ -73,7 +73,7 @@ describe('asd --tag', () => {
           title: 'Tagged',
           descriptor: [
             { id: 'Home', descriptor: [{ href: '#goCart' }, { href: '#goOther' }] },
-            { id: 'Cart' },
+            { id: 'Cart', title: 'Shopping Cart' },
             { id: 'Done', descriptor: [{ href: '#goDone' }] },
             { id: 'Other' },
             { id: 'note', type: 'semantic', tag: 'only-semantic' },
@@ -88,7 +88,7 @@ describe('asd --tag', () => {
   afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   const run = (...args: string[]) => {
-    const result = spawnSync(process.execPath, [cli, ...args, profile], { encoding: 'utf-8' });
+    const result = spawnSync(process.execPath, [cli, ...args, profile], { encoding: 'utf-8', timeout: 30_000 });
     return { status: result.status, stdout: result.stdout, stderr: result.stderr };
   };
   const generate = (...args: string[]): string => {
@@ -132,6 +132,10 @@ describe('asd --tag', () => {
     expect(comma).not.toContain('Other');
   });
 
+  it('applies --label to the slice', () => {
+    expect(generate('-f', 'dot', '--tag', 'flow-a', '--label', 'title')).toContain('label="Shopping Cart"');
+  });
+
   it('writes the file with -o', () => {
     const out = path.join(dir, 'out.mmd');
     const result = run('-f', 'mermaid', '--tag', 'flow-a', '-o', out);
@@ -150,14 +154,17 @@ describe('asd --tag', () => {
   });
 
   it('rejects watch mode before it starts', () => {
-    const result = run('--watch', '--tag', 'flow-a');
+    const result = run('--watch', '-f', 'svg', '--tag', 'flow-a');
 
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('--tag works with -f svg, dot or mermaid');
+    expect(result.stderr).toContain('not with --watch');
   });
 
-  it('treats an empty tag as no filter', () => {
-    expect(generate('-f', 'dot', '--tag', '')).toBe(generate('-f', 'dot'));
+  it('treats an empty or separator-only tag as no filter', () => {
+    const unfiltered = generate('-f', 'dot');
+
+    expect(generate('-f', 'dot', '--tag', '')).toBe(unfiltered);
+    expect(generate('-f', 'dot', '--tag', ',')).toBe(unfiltered);
   });
 
   it('fails without writing a file when no descriptor matches', () => {

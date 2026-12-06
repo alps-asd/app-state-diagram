@@ -57,7 +57,7 @@ asd [options] <profile.json|profile.xml>
 | `-w, --watch` | Watch mode with live reload |
 | `--port <port>` | CDP port for watch mode (default: 9222) |
 | `--label <mode>` | Label mode: `id` (default) or `title` |
-| `--tag <tags>` | Only the parts tagged with any of these tags (space or comma separated). `svg`, `dot` and `mermaid` only |
+| `--tag <tags>` | Only the parts tagged with any of these tags, e.g. `--tag flow-a,flow-b` or `--tag "flow-a flow-b"`. `svg`, `dot` and `mermaid` only |
 | `--validate` | Validate ALPS profile only |
 | `-e, --echo` | Output to stdout |
 | `--no-3d` | Leave the 3D view out of the HTML (it loads its libraries from a CDN when opened) |

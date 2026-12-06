@@ -133,7 +133,7 @@ Options:
 
       const tags: string[] = (options.tag ?? '').split(/[\s,]+/).filter(Boolean);
       if (tags.length > 0 && (options.watch || !['svg', 'dot', 'mermaid'].includes(options.format))) {
-        console.error('--tag works with -f svg, dot or mermaid');
+        console.error('--tag works with -f svg, dot or mermaid, and not with --watch');
         process.exit(1);
       }
 
