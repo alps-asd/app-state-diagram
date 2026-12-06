@@ -63,10 +63,6 @@ export class FileResolver {
   private async resolveExternalReference(href: string): Promise<AlpsDescriptor | null> {
     const [filePath, fragment] = this.parseHref(href);
 
-    if (!filePath) {
-      return null;
-    }
-
     try {
       const externalDoc = await this.loadDocument(filePath);
 
@@ -81,15 +77,11 @@ export class FileResolver {
     }
   }
 
-  private parseHref(href: string): [string | null, string | null] {
+  private parseHref(href: string): [string, string | null] {
     const hashIndex = href.indexOf('#');
 
     if (hashIndex === -1) {
       return [href, null];
-    }
-
-    if (hashIndex === 0) {
-      return [null, href.substring(1)];
     }
 
     return [href.substring(0, hashIndex), href.substring(hashIndex + 1)];
