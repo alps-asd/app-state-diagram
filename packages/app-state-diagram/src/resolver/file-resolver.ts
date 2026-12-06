@@ -47,8 +47,8 @@ export class FileResolver {
     if (descriptor.href && !descriptor.href.startsWith('#')) {
       const external = await this.resolveExternalReference(descriptor.href);
       if (external) {
-        // Merge external descriptor properties
-        Object.assign(resolved, external, { href: descriptor.href });
+        // Local "#id" references must still match, so the local id wins.
+        Object.assign(resolved, external, { id: descriptor.id ?? external.id, href: descriptor.href });
       }
     }
 
