@@ -99,6 +99,40 @@ describe("alps2svg tag filter and output", () => {
   });
 });
 
+describe("diagram tools with alps_path", () => {
+  it("resolve external references before filtering by tag", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "alps-ext-"));
+    const file = path.join(dir, "main.json");
+    fs.writeFileSync(
+      path.join(dir, "ext.json"),
+      JSON.stringify({ alps: { descriptor: [{ id: "goCart", type: "safe", rt: "#Cart", tag: "cart" }] } })
+    );
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        alps: {
+          descriptor: [
+            { id: "Home", descriptor: [{ href: "#goCart" }] },
+            { id: "Cart" },
+            { href: "ext.json#goCart" },
+          ],
+        },
+      })
+    );
+    try {
+      for (const result of [
+        await handleAlps2Mermaid({ alps_path: file, tag: "cart" }),
+        await handleAlps2Svg({ alps_path: file, tag: "cart" }),
+      ]) {
+        expect(result.isError).not.toBe(true);
+        expect((result.content[0] as { text: string }).text).toContain("goCart");
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("alps_search markdown format", () => {
   it("renders a Markdown table", async () => {
     const { handleAlpsSearch } = await import("./index.js");
