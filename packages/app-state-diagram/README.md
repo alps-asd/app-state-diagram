@@ -44,7 +44,7 @@ asd merge base.json partial.json
 | `-o, --output <file>` | Output file path |
 | `-f, --format <format>` | Output format: `html` (default), `svg`, `dot`, `mermaid` |
 | `-w, --watch` | Watch mode with live reload |
-| `--tag <tags>` | Only the parts tagged with any of these tags, e.g. `--tag flow-a,flow-b` or `--tag "flow-a flow-b"`. `svg`, `dot` and `mermaid` only |
+| `--tag <tags>` | Only the parts tagged with any of these tags: `--tag flow-a,flow-b`, `--tag "flow-a flow-b"` or `--tag flow-a --tag flow-b`. `svg`, `dot` and `mermaid` only |
 | `--validate` | Validate only, no output |
 | `--no-3d` | Leave the 3D view (press `3` in the page) out of the HTML |
 

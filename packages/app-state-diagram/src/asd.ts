@@ -50,7 +50,11 @@ program
   .option('-f, --format <format>', 'Output format (html|svg|dot|mermaid)')
   .option('-o, --output <file>', 'Output file (default: <input>.html)')
   .option('--label <mode>', 'Label mode: id or title')
-  .option('--tag <tags>', 'Only the parts tagged with any of these (space or comma separated; svg|dot|mermaid)')
+  .option(
+    '--tag <tags>',
+    'Only the parts tagged with any of these (comma or space separated, repeatable; svg|dot|mermaid)',
+    (value: string, previous?: string) => (previous ? `${previous},${value}` : value)
+  )
   .option('--theme <name>', '3D browse-mode theme: botanical (default) or cosmos')
   .option('--3d', 'Accepted for compatibility; has no effect (3D is embedded by default)')
   .option('--no-3d', 'Leave 3D browse mode out of the HTML (it loads libraries from a CDN when opened)')
@@ -69,7 +73,7 @@ Options:
   -o, --output <file>     Output file (default: <input>.html)
   --port <port>           CDP port for watch mode (default: 9222)
   --label <mode>          Label mode: id or title
-  --tag <tags>            Only the tagged part (svg|dot|mermaid)
+  --tag <tags>            Only the parts tagged with any of these (svg|dot|mermaid)
   --no-3d                 Leave 3D browse mode out of the HTML
   --validate              Validate ALPS profile
   -v, --version           Show version information

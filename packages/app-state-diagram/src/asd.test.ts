@@ -123,10 +123,11 @@ describe('asd --tag', () => {
     expect(svg).not.toContain('Other');
   });
 
-  it('treats comma and space separators alike and matches any tag', () => {
+  it('treats commas, spaces and a repeated --tag alike and matches any tag', () => {
     const comma = generate('-f', 'dot', '--tag', 'flow-a,flow-b');
 
     expect(generate('-f', 'dot', '--tag', 'flow-a flow-b')).toBe(comma);
+    expect(generate('-f', 'dot', '--tag', 'flow-a', '--tag', 'flow-b')).toBe(comma);
     expect(comma).toContain('Cart');
     expect(comma).toContain('Done');
     expect(comma).not.toContain('Other');
