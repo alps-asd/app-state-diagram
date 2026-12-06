@@ -57,3 +57,126 @@ describe('asd HTML output and 3D browse mode', () => {
     expect(generate('--3d', '--no-3d')).toBe(without3d);
   });
 });
+
+describe('asd --tag', () => {
+  let dir: string;
+  let profile: string;
+
+  beforeAll(() => {
+    if (!fs.existsSync(cli)) throw new Error('dist/asd.js is missing: run pnpm build before this test');
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asd-cli-tag-'));
+    profile = path.join(dir, 'alps.json');
+    fs.writeFileSync(
+      profile,
+      JSON.stringify({
+        alps: {
+          title: 'Tagged',
+          descriptor: [
+            { id: 'Home', descriptor: [{ href: '#goCart' }, { href: '#goOther' }] },
+            { id: 'Cart' },
+            { id: 'Done', descriptor: [{ href: '#goDone' }] },
+            { id: 'Other' },
+            { id: 'note', type: 'semantic', tag: 'only-semantic' },
+            { id: 'goCart', type: 'safe', rt: '#Cart', tag: 'flow-a' },
+            { id: 'goDone', type: 'safe', rt: '#Done', tag: 'flow-b' },
+            { id: 'goOther', type: 'safe', rt: '#Other' },
+          ],
+        },
+      })
+    );
+  });
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const run = (...args: string[]) => {
+    const result = spawnSync(process.execPath, [cli, ...args, profile], { encoding: 'utf-8' });
+    return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+  };
+  const generate = (...args: string[]): string => {
+    const result = run('--echo', ...args);
+    expect(result.status).toBe(0);
+    return result.stdout;
+  };
+
+  it('keeps tagged transitions with their endpoints in dot', () => {
+    const dot = generate('-f', 'dot', '--tag', 'flow-a');
+
+    expect(dot).toContain('Home');
+    expect(dot).toContain('Cart');
+    expect(dot).not.toContain('Done');
+    expect(dot).not.toContain('Other');
+  });
+
+  it('keeps tagged transitions with their endpoints in mermaid', () => {
+    const mermaid = generate('-f', 'mermaid', '--tag', 'flow-a');
+
+    expect(mermaid).toContain('Home');
+    expect(mermaid).toContain('Cart');
+    expect(mermaid).not.toContain('Done');
+    expect(mermaid).not.toContain('Other');
+  });
+
+  it('slices svg', () => {
+    const svg = generate('-f', 'svg', '--tag', 'flow-a');
+
+    expect(svg).toContain('<svg');
+    expect(svg).toContain('Cart');
+    expect(svg).not.toContain('Other');
+  });
+
+  it('treats comma and space separators alike and matches any tag', () => {
+    const comma = generate('-f', 'dot', '--tag', 'flow-a,flow-b');
+
+    expect(generate('-f', 'dot', '--tag', 'flow-a flow-b')).toBe(comma);
+    expect(comma).toContain('Cart');
+    expect(comma).toContain('Done');
+    expect(comma).not.toContain('Other');
+  });
+
+  it('writes the file with -o', () => {
+    const out = path.join(dir, 'out.mmd');
+    const result = run('-f', 'mermaid', '--tag', 'flow-a', '-o', out);
+
+    expect(result.status).toBe(0);
+    expect(fs.readFileSync(out, 'utf-8')).toContain('Cart');
+  });
+
+  it('rejects html output', () => {
+    for (const args of [['--tag', 'flow-a'], ['-f', 'html', '--tag', 'flow-a']]) {
+      const result = run('--echo', ...args);
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('--tag works with -f svg, dot or mermaid');
+    }
+  });
+
+  it('rejects watch mode before it starts', () => {
+    const result = run('--watch', '--tag', 'flow-a');
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('--tag works with -f svg, dot or mermaid');
+  });
+
+  it('treats an empty tag as no filter', () => {
+    expect(generate('-f', 'dot', '--tag', '')).toBe(generate('-f', 'dot'));
+  });
+
+  it('fails without writing a file when no descriptor matches', () => {
+    const out = path.join(dir, 'none.svg');
+    const result = run('-f', 'svg', '--tag', 'missing', '-o', out);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('No descriptors match tag(s): missing');
+    expect(fs.existsSync(out)).toBe(false);
+  });
+
+  it('fails without writing a file when the tagged part has no nodes', () => {
+    for (const format of ['dot', 'mermaid', 'svg']) {
+      const out = path.join(dir, `empty.${format}`);
+      const result = run('-f', format, '--tag', 'only-semantic', '-o', out);
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('No diagram nodes match the selected tags.');
+      expect(fs.existsSync(out)).toBe(false);
+    }
+  });
+});

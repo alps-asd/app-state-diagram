@@ -44,6 +44,7 @@ asd merge base.json partial.json
 | `-o, --output <file>` | Output file path |
 | `-m, --mode <mode>` | Output mode: `html`, `svg`, or `dot` |
 | `-w, --watch` | Watch mode with live reload |
+| `--tag <tags>` | Only the parts tagged with any of these tags (space or comma separated). `svg`, `dot` and `mermaid` only |
 | `--validate` | Validate only, no output |
 | `--no-3d` | Leave the 3D view (press `3` in the page) out of the HTML |
 
