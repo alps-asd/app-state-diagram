@@ -1,6 +1,7 @@
 import { generateHtml } from './html-generator';
 import { AlpsDocument } from '../parser/alps-parser';
 import { FlowDocs, renderStoryHeading, resolveStoryHeading } from './story-heading';
+import { fullViewUrl, isEmbedMode } from './embed-mode';
 
 const doc: AlpsDocument = {
   alps: {
@@ -235,5 +236,47 @@ describe('generateHtml story heading', () => {
 
   it('defaults to no flows', () => {
     expect(generateHtml(tagged, '<svg></svg>', '')).toContain('const flowDocs = {};');
+  });
+});
+
+describe('generateHtml embed mode', () => {
+  const html = generateHtml(doc, '<svg></svg>', '', 'botanical', true);
+
+  it('marks the page as embedded in the head, before the body renders', () => {
+    const flag = html.indexOf("if (asdEmbed) document.documentElement.classList.add('asd-embed');");
+
+    expect(html).toContain(isEmbedMode.toString());
+    expect(html).toContain('const asdEmbed = isEmbedMode(window.location.search);');
+    expect(flag).toBeGreaterThan(-1);
+    expect(flag).toBeLessThan(html.indexOf('</head>'));
+  });
+
+  it('hides everything in the page body but the diagram', () => {
+    expect(html).toContain('html.asd-embed .markdown-body > :not(#svg-container){display:none !important;}');
+  });
+
+  it('fits the diagram to the frame width whatever size mode is chosen', () => {
+    const fit = 'html.asd-embed #svg-container #svg-graph svg{max-width:100% !important;width:auto !important;height:auto !important;';
+
+    expect(html).toContain(fit);
+  });
+
+  it('opens the full page on the clicked descriptor instead of scrolling to a hidden row', () => {
+    expect(html).toContain(fullViewUrl.toString());
+    expect(html).toContain("window.open(fullViewUrl(window.location.href, id), '_blank', 'noopener');\n            return;");
+  });
+
+  it('handles diagram clicks with one listener on the container, so a redraw cannot bind a link twice', () => {
+    expect(html).toContain("document.getElementById('svg-graph').addEventListener('click', function(e) {");
+    expect(html.match(/setupSvgEventHandlers\(\)/g)).toHaveLength(2);
+  });
+
+  it('reports the diagram height to the parent only when embedded in a frame', () => {
+    expect(html).toContain('if (asdEmbed && window.parent !== window) {');
+    expect(html).toContain("window.parent.postMessage({ type: 'diagramResized', height }, '*');");
+  });
+
+  it('leaves the 3D view out of an embedded page', () => {
+    expect(html).toContain('if (!asdEmbed) {\n// ===== 3D Browse Mode =====');
   });
 });
