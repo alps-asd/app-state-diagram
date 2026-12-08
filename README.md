@@ -65,7 +65,7 @@ Generated HTML pages include a 3D view of the diagram. Press `3` (or open `?mode
 
 ### Embedding a Diagram
 
-Add `embed=1` to show only the diagram, fitted to the page width, so another page can frame it. It combines with the other parameters (`tag`, `tagOnly=1`, `label=title`). Clicking a state or transition opens the full page on that descriptor in a new tab.
+Add `embed=1` to show only the diagram, fitted to the page width, so another page can frame it. A diagram that would shrink below 60% of its size scrolls sideways instead. It combines with the other parameters (`tag`, `tagOnly=1`, `label=title`). Clicking a state or transition opens the full page on that descriptor in a new tab.
 
 ```html
 <iframe src="alps.html?tag=flow-checkout&tagOnly=1&label=title&embed=1" style="width:100%;border:0"></iframe>

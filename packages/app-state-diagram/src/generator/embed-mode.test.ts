@@ -1,4 +1,4 @@
-import { fullViewUrl, isEmbedMode } from './embed-mode';
+import { fullViewUrl, isEmbedMode, limitEmbedShrink } from './embed-mode';
 
 describe('isEmbedMode', () => {
   it('is on only for embed=1', () => {
@@ -7,6 +7,16 @@ describe('isEmbedMode', () => {
     expect(isEmbedMode('?embed=true')).toBe(false);
     expect(isEmbedMode('?embed')).toBe(false);
     expect(isEmbedMode('')).toBe(false);
+  });
+});
+
+describe('limitEmbedShrink', () => {
+  it('keeps the diagram at 60% of its natural width or wider', () => {
+    const svg = { width: { baseVal: { value: 1858.67 } }, style: { minWidth: '' } };
+
+    limitEmbedShrink(svg);
+
+    expect(svg.style.minWidth).toBe('1116px');
   });
 });
 
