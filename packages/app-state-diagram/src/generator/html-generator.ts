@@ -20,6 +20,8 @@ import {
 import { asd3dStyles, asd3dOverlay, asd3dScript } from './html-generator-3d';
 import { findSourceStatesForTransition, collectVisibleDiagram, collectStoryDescriptorIds } from './diagram-filter';
 import { resolveStoryHeading, renderStoryHeading, type FlowDocs } from './story-heading';
+import { isEmbedMode, fullViewUrl, limitEmbedShrink } from './embed-mode';
+import { fitViewBoxToContent } from './diagram-fit';
 
 /**
  * Escape JSON for safe embedding in <script> tags
@@ -181,9 +183,33 @@ td a:hover{text-decoration:underline;}
 .doc-tag{background-color:#FFFBEA;border-color:#FFE8A1;color:#8A6D1B;border:1px solid #FFE8A1;padding:3px 8px;font-size:0.8em;border-radius:4px;}
 .doc-tag.clickable{cursor:pointer;}
 .doc-tag.clickable:hover{background-color:#FFF3CC;}
+/* ?embed=1: the diagram alone, fitted to the frame width */
+html.asd-embed .markdown-body{padding:0;}
+html.asd-embed .markdown-body > :not(#svg-container){display:none !important;}
+html.asd-embed #svg-container{overflow-x:auto;margin:0;}
+html.asd-embed #svg-container #svg-graph{flex-shrink:1;width:100%;}
+html.asd-embed #svg-container #svg-graph svg{max-width:100% !important;width:auto !important;height:auto !important;margin:0 auto;}
 ${enable3d ? asd3dStyles : ''}
 </style>
 <script>
+${isEmbedMode.toString()}
+
+${fullViewUrl.toString()}
+
+${limitEmbedShrink.toString()}
+
+${fitViewBoxToContent.toString()}
+
+const asdEmbed = isEmbedMode(window.location.search);
+if (asdEmbed) document.documentElement.classList.add('asd-embed');
+
+function fitRenderedSvg() {
+    const svg = document.querySelector('#svg-graph svg');
+    if (!svg) return;
+    fitViewBoxToContent(svg);
+    if (asdEmbed) limitEmbedShrink(svg);
+}
+
 // ALPS relationship data for parent-child highlighting
 window.alpsRelationships = ${escapeJsonForScript(relationships)};
 
@@ -213,22 +239,24 @@ function setDescriptorHash(id) {
     window.history.replaceState(null, '', url.toString());
 }
 
+// One listener on the container, so a redrawn diagram needs no new handlers.
 function setupSvgEventHandlers() {
-    // Add click handlers to all SVG elements with href="#something"
-    const svgLinks = document.querySelectorAll('svg a[href^="#"], svg a[*|href^="#"]');
+    document.getElementById('svg-graph').addEventListener('click', function(e) {
+        const link = e.target.closest('a');
+        if (!link) return;
+        const href = link.getAttribute('href') || link.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
+        if (!href || !href.startsWith('#')) return;
+        e.preventDefault();
+        e.stopPropagation();
 
-    svgLinks.forEach(link => {
-        link.addEventListener('click', function(e) {
-            e.preventDefault();
-            e.stopPropagation();
-
-            const href = this.getAttribute('href') || this.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
-            if (href && href.startsWith('#')) {
-                const id = href.substring(1);
-                setDescriptorHash(id);
-                scrollToDescriptor(id);
-            }
-        });
+        const id = href.substring(1);
+        if (asdEmbed) {
+            // no table to scroll to: open the full page on this descriptor
+            window.open(fullViewUrl(window.location.href, id), '_blank', 'noopener');
+            return;
+        }
+        setDescriptorHash(id);
+        scrollToDescriptor(id);
     });
 }
 
@@ -763,7 +791,7 @@ async function regenerateSvg(labelMode) {
         if (regeneration !== latestRegeneration) return;
         const svgString = vizInstance.renderString(generateDotFromDiagram(diagram, labelMode), { format: 'svg' });
         svgGraph.innerHTML = svgString;
-        setupSvgEventHandlers();
+        fitRenderedSvg();
         applySelectedTagsToDiagram();
         if (hasExplicitSizeMode) {
             applySizeMode(getCurrentSizeMode());
@@ -825,7 +853,8 @@ function applySizeMode(sizeMode, explicit = false) {
             const scrollDiff = selectorTopAfter - selectorTopBefore;
             window.scrollTo({ top: window.scrollY + scrollDiff, behavior: 'instant' });
         }
-        if (normalizedSize === 'original' || normalizedSize === 'half') {
+        // an embedded diagram opens at the start of its flow
+        if (!asdEmbed && (normalizedSize === 'original' || normalizedSize === 'half')) {
             centerSvgScroll();
         }
     });
@@ -934,7 +963,21 @@ function centerSvgScroll() {
     }
 }
 
+fitRenderedSvg();
 applyUrlState();
+// WebKit reports a ResizeObserver loop error for an observer registered while this script runs, so a timer registers them.
+// rAF keeps each callback's layout change out of the observer's own loop.
+setTimeout(() => {
+    // fits a diagram drawn while hidden once it is shown
+    new ResizeObserver(() => requestAnimationFrame(fitRenderedSvg)).observe(document.getElementById('svg-graph'));
+    if (asdEmbed && window.parent !== window) {
+        const svgContainer = document.getElementById('svg-container');
+        new ResizeObserver(() => requestAnimationFrame(() => {
+            const height = Math.ceil(svgContainer.getBoundingClientRect().height);
+            window.parent.postMessage({ type: 'diagramResized', height }, '*');
+        })).observe(svgContainer);
+    }
+});
 document.addEventListener('DOMContentLoaded', autoSelectSizeMode);
 window.addEventListener('resize', autoSelectSizeMode);
 
@@ -993,7 +1036,9 @@ window.loadText = async function(text) {
 </script>
 ${enable3d ? `<script>window.ASD3D_THEME = ${JSON.stringify(themeName)};</script>
 <script>
+if (!asdEmbed) {
 ${asd3dScript}
+}
 </script>` : ''}
 </body>
 </html>`;

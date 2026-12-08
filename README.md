@@ -63,6 +63,27 @@ asd [options] <profile.json|profile.xml>
 
 Generated HTML pages include a 3D view of the diagram. Press `3` (or open `?mode=3d`) to enter it, `3` or Esc to leave. `--3d` is still accepted and does nothing.
 
+### Embedding a Diagram
+
+Add `embed=1` to show only the diagram, fitted to the page width, so another page can frame it. A diagram that would shrink below 60% of its size scrolls sideways instead. It combines with the other parameters (`tag`, `tagOnly=1`, `label=title`). Clicking a state or transition opens the full page on that descriptor in a new tab.
+
+```html
+<iframe src="alps.html?tag=flow-checkout&tagOnly=1&label=title&embed=1" style="width:100%;border:0"></iframe>
+```
+
+In a frame, the page posts `{ type: 'diagramResized', height }` to the parent whenever the diagram's height changes. The parent can size the frame with it:
+
+```html
+<script>
+addEventListener('message', (e) => {
+  if (e.data?.type !== 'diagramResized') return;
+  for (const frame of document.querySelectorAll('iframe')) {
+    if (frame.contentWindow === e.source) frame.style.height = e.data.height + 'px';
+  }
+});
+</script>
+```
+
 ### Subcommands
 
 ```bash

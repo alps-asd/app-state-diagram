@@ -1,6 +1,8 @@
 import { generateHtml } from './html-generator';
 import { AlpsDocument } from '../parser/alps-parser';
 import { FlowDocs, renderStoryHeading, resolveStoryHeading } from './story-heading';
+import { fullViewUrl, isEmbedMode, limitEmbedShrink } from './embed-mode';
+import { fitViewBoxToContent } from './diagram-fit';
 
 const doc: AlpsDocument = {
   alps: {
@@ -235,5 +237,71 @@ describe('generateHtml story heading', () => {
 
   it('defaults to no flows', () => {
     expect(generateHtml(tagged, '<svg></svg>', '')).toContain('const flowDocs = {};');
+  });
+});
+
+describe('generateHtml diagram fit', () => {
+  const html = generateHtml(doc, '<svg></svg>', '');
+
+  it('fits the viewBox to what is drawn, on the first diagram and on each redraw', () => {
+    expect(html).toContain(fitViewBoxToContent.toString());
+    expect(html).toContain('fitRenderedSvg();\napplyUrlState();');
+    expect(html).toContain('svgGraph.innerHTML = svgString;\n        fitRenderedSvg();');
+  });
+
+  it('fits again when the diagram is resized, so one drawn in a hidden frame is fitted once shown', () => {
+    expect(html).toContain("setTimeout(() => {\n    // fits a diagram drawn while hidden once it is shown\n    new ResizeObserver(() => requestAnimationFrame(fitRenderedSvg)).observe(document.getElementById('svg-graph'));");
+  });
+});
+
+describe('generateHtml embed mode', () => {
+  const html = generateHtml(doc, '<svg></svg>', '', 'botanical', true);
+
+  it('marks the page as embedded in the head, before the body renders', () => {
+    const flag = html.indexOf("if (asdEmbed) document.documentElement.classList.add('asd-embed');");
+
+    expect(html).toContain(isEmbedMode.toString());
+    expect(html).toContain('const asdEmbed = isEmbedMode(window.location.search);');
+    expect(flag).toBeGreaterThan(-1);
+    expect(flag).toBeLessThan(html.indexOf('</head>'));
+  });
+
+  it('hides everything in the page body but the diagram', () => {
+    expect(html).toContain('html.asd-embed .markdown-body > :not(#svg-container){display:none !important;}');
+  });
+
+  it('fits the diagram to the frame width whatever size mode is chosen', () => {
+    const fit = 'html.asd-embed #svg-container #svg-graph svg{max-width:100% !important;width:auto !important;height:auto !important;';
+
+    expect(html).toContain(fit);
+  });
+
+  it('stops shrinking a wide diagram at a readable size and scrolls it sideways', () => {
+    expect(html).toContain(limitEmbedShrink.toString());
+    expect(html).toContain('if (asdEmbed) limitEmbedShrink(svg);');
+    expect(html).toContain('html.asd-embed #svg-container{overflow-x:auto;margin:0;}');
+  });
+
+  it('opens a scrolling diagram at its start whatever size the URL asks for', () => {
+    expect(html).toContain("if (!asdEmbed && (normalizedSize === 'original' || normalizedSize === 'half')) {\n            centerSvgScroll();");
+  });
+
+  it('opens the full page on the clicked descriptor instead of scrolling to a hidden row', () => {
+    expect(html).toContain(fullViewUrl.toString());
+    expect(html).toContain("window.open(fullViewUrl(window.location.href, id), '_blank', 'noopener');\n            return;");
+  });
+
+  it('handles diagram clicks with one listener on the container, so a redraw cannot bind a link twice', () => {
+    expect(html).toContain("document.getElementById('svg-graph').addEventListener('click', function(e) {");
+    expect(html.match(/setupSvgEventHandlers\(\)/g)).toHaveLength(2);
+  });
+
+  it('reports the diagram height to the parent only when embedded in a frame', () => {
+    expect(html).toContain('if (asdEmbed && window.parent !== window) {');
+    expect(html).toContain("new ResizeObserver(() => requestAnimationFrame(() => {\n            const height = Math.ceil(svgContainer.getBoundingClientRect().height);\n            window.parent.postMessage({ type: 'diagramResized', height }, '*');");
+  });
+
+  it('leaves the 3D view out of an embedded page', () => {
+    expect(html).toContain('if (!asdEmbed) {\n// ===== 3D Browse Mode =====');
   });
 });
