@@ -1,6 +1,6 @@
 {
   "name": "@alps-asd/mcp",
-  "version": "2.2.2",
+  "version": "2.3.0",
   "description": "ALPS MCP Server - Model Context Protocol server for ALPS profile tools",
   "type": "module",
   "main": "dist/index.js",
