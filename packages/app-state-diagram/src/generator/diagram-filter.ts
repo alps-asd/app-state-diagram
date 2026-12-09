@@ -70,7 +70,8 @@ export function collectVisibleDiagram(
   descriptors.forEach(d => {
     if (d.id) tagsById.set(d.id, (d.tag || '').split(/\s+/).filter(tag => selected.has(tag)));
   });
-  const tagsOf = (id: string): string[] => tagsById.get(id) || [];
+  // Only called with transition ids and ids that pass isState, which are all in tagsById.
+  const tagsOf = (id: string): string[] => tagsById.get(id)!;
   const transitionIds = new Set(transitionEntries.map(entry => entry.trans.id as string));
   const isState = (id: string): boolean => tagsById.has(id) && !transitionIds.has(id);
 

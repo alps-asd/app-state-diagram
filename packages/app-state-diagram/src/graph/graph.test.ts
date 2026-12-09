@@ -140,6 +140,7 @@ describe('filterGraphByTags', () => {
     alps: {
       descriptor: [
         { id: 'name', tag: 'data' },
+        { href: 'https://example.com/common.json#Footer', tag: 'shop' },
         { id: 'Home', tag: 'shop home-page', descriptor: [{ href: '#name' }, { href: '#goList' }, { href: '#goCart' }] },
         { id: 'List', tag: 'browse', descriptor: [{ href: '#goProduct' }, { href: '#goHome' }] },
         { id: 'Product', tag: 'browse', descriptor: [{ href: '#goList' }, { href: '#goCart' }] },
@@ -201,5 +202,9 @@ describe('filterGraphByTags', () => {
 
   it('is empty for tags only on descriptors that are not states', () => {
     expect(slice(['data'])).toEqual({ states: [], edges: [] });
+  });
+
+  it('is empty for a profile without descriptors', () => {
+    expect(filterGraphByTags({ alps: {} }, ['shop'])).toEqual({ states: [], transitions: [] });
   });
 });

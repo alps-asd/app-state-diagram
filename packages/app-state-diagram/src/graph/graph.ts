@@ -181,15 +181,17 @@ export function getDescriptorIdsByTags(alpsData: AlpsDocument, tags: string[]): 
  * selected tags only" (collectVisibleDiagram).
  */
 export function filterGraphByTags(alpsData: AlpsDocument, tags: string[]): StateGraph {
+  const descriptors = alpsData.alps?.descriptor || [];
   const graph = extractGraph(alpsData);
   const selected = new Set(tags.filter(Boolean));
   const tagsById = new Map<string, string[]>();
-  for (const desc of alpsData.alps?.descriptor || []) {
+  for (const desc of descriptors) {
     if (desc.id) {
       tagsById.set(desc.id, (desc.tag || '').split(/\s+/).filter(tag => selected.has(tag)));
     }
   }
-  const tagsOf = (id: string): string[] => tagsById.get(id) || [];
+  // Only called with ids of top-level descriptors, which are all in tagsById.
+  const tagsOf = (id: string): string[] => tagsById.get(id)!;
   const transitionIds = new Set(graph.transitions.map(trans => trans.id));
   const drawable = graph.transitions.filter(trans => tagsById.has(trans.to) && !transitionIds.has(trans.to));
   const transitionTags = new Set(drawable.flatMap(trans => tagsOf(trans.id)));
@@ -224,6 +226,6 @@ export function filterGraphByTags(alpsData: AlpsDocument, tags: string[]): State
       shown.add(trans.to);
     }
   }
-  const states = (alpsData.alps?.descriptor || []).filter(desc => desc.id && shown.has(desc.id));
+  const states = descriptors.filter(desc => desc.id && shown.has(desc.id));
   return { states, transitions };
 }

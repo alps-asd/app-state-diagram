@@ -10,9 +10,9 @@ const profile: AlpsDocument = {
       { id: 'name', title: 'Name' },
       { id: 'query', title: 'Search query' },
       { id: 'secret', title: 'Unrelated data', tag: 'unused' },
-      { id: 'Home', descriptor: [{ href: '#goList' }, { href: '#goAdmin' }, { href: '#name' }, { id: 'nick', title: 'Nickname' }, { rel: 'ignored' }, { href: 'common.json#shared', id: 'shared' }] },
+      { id: 'Home', tag: 'member', descriptor: [{ href: '#goList' }, { href: '#goAdmin' }, { href: '#name' }, { id: 'nick', title: 'Nickname' }, { rel: 'ignored' }, { href: 'common.json#shared', id: 'shared' }] },
       { id: 'shared', title: 'Shared data' },
-      { id: 'List', descriptor: [{ href: '#goHome' }, { href: '#doSearch' }] },
+      { id: 'List', tag: 'member', descriptor: [{ href: '#goHome' }, { href: '#doSearch' }] },
       { id: 'Admin', tag: 'admin-page', descriptor: [{ id: 'goHome' }] },
       { id: 'goList', type: 'safe', rt: '#List', tag: 'flow-browse' },
       { id: 'goAdmin', type: 'safe', rt: '#Admin' },
@@ -48,6 +48,17 @@ describe('collectVisibleDiagram', () => {
 
     expect(diagram.states.map(s => s.id)).toEqual(['Admin']);
     expect(diagram.transitionEntries).toEqual([]);
+  });
+
+  it('draws the transitions between the states of a tag that no transition carries', () => {
+    const diagram = collectVisibleDiagram(profile, ['member'])!;
+
+    expect(diagram.states.map(s => s.id)).toEqual(['Home', 'List']);
+    expect(diagram.transitionEntries.map(e => `${e.sourceStates.join(',')} ${e.trans.id}`)).toEqual([
+      'Home goList',
+      'List goHome',
+      'List doSearch',
+    ]);
   });
 
   it('draws nothing for a profile without descriptors', () => {
