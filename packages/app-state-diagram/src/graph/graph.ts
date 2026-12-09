@@ -173,22 +173,59 @@ export function getDescriptorIdsByTags(alpsData: AlpsDocument, tags: string[]): 
 }
 
 /**
- * Visible node ids for a tag-filtered diagram: tagged states plus the
- * endpoints of tagged transitions. Same semantics as the HTML viewer's
- * "Show selected tags only" filter (induced subgraph).
+ * The part of the graph the selected tags show: the transitions and states
+ * that carry a selected tag. A transition is drawn from its sources that carry
+ * a selected tag, and from all its sources for each of its tags that none of
+ * them carries. Tags that no transition carries show the transitions between
+ * the states that carry any of them. Same rule as the HTML viewer's "Show
+ * selected tags only" (collectVisibleDiagram).
  */
-export function computeVisibleNodeIds(graph: StateGraph, filterIds: Set<string>): Set<string> {
-  const visible = new Set<string>();
+export function filterGraphByTags(alpsData: AlpsDocument, tags: string[]): StateGraph {
+  const descriptors = alpsData.alps?.descriptor || [];
+  const graph = extractGraph(alpsData);
+  const selected = new Set(tags.filter(Boolean));
+  const tagsById = new Map<string, string[]>();
+  for (const desc of descriptors) {
+    if (desc.id) {
+      tagsById.set(desc.id, (desc.tag || '').split(/\s+/).filter(tag => selected.has(tag)));
+    }
+  }
+  // Only called with ids of top-level descriptors, which are all in tagsById.
+  const tagsOf = (id: string): string[] => tagsById.get(id)!;
+  const transitionIds = new Set(descriptors.filter(isTransition).map(desc => desc.id));
+  const drawable = graph.transitions.filter(trans => tagsById.has(trans.to) && !transitionIds.has(trans.to));
+  const transitionTags = new Set(drawable.flatMap(trans => tagsOf(trans.id)));
+  const hasStateOnlyTag = (id: string): boolean => tagsOf(id).some(tag => !transitionTags.has(tag));
+
+  const shown = new Set<string>();
   for (const state of graph.states) {
-    if (state.id && filterIds.has(state.id)) {
-      visible.add(state.id);
+    if (state.id && !transitionIds.has(state.id) && tagsOf(state.id).length > 0) {
+      shown.add(state.id);
     }
   }
-  for (const trans of graph.transitions) {
-    if (filterIds.has(trans.id)) {
-      visible.add(trans.to);
-      trans.from.forEach(source => visible.add(source));
+  const transitions: TransitionInfo[] = [];
+  for (const trans of drawable) {
+    const sources = trans.from.filter(source => !transitionIds.has(source));
+    const from = new Set<string>();
+    const ownTags = tagsOf(trans.id);
+    if (ownTags.length > 0) {
+      shown.add(trans.to);
+      sources.filter(source => tagsOf(source).length > 0).forEach(source => from.add(source));
+      for (const tag of ownTags) {
+        if (!sources.some(source => tagsOf(source).includes(tag))) {
+          sources.forEach(source => from.add(source));
+        }
+      }
+    }
+    if (hasStateOnlyTag(trans.to)) {
+      sources.filter(hasStateOnlyTag).forEach(source => from.add(source));
+    }
+    if (from.size > 0) {
+      transitions.push({ ...trans, from: [...from] });
+      from.forEach(source => shown.add(source));
+      shown.add(trans.to);
     }
   }
-  return visible;
+  const states = descriptors.filter(desc => desc.id && shown.has(desc.id));
+  return { states, transitions };
 }

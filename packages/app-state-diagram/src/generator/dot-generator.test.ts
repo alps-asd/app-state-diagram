@@ -550,7 +550,7 @@ describe('DotGenerator', () => {
     expect(dot).toContain('color="#000000"');
   });
 
-  it('should render the induced subgraph for filter ids', () => {
+  it('should draw only the transitions with the selected tags', () => {
     const alps: AlpsDocument = {
       alps: {
         descriptor: [
@@ -563,14 +563,14 @@ describe('DotGenerator', () => {
       }
     };
 
-    const dot = generateDot(alps, 'id', new Set(['goCart']));
+    const dot = generateDot(alps, 'id', ['cart']);
 
     expect(dot).toContain('Home -> Cart');
     expect(dot).not.toContain('AdminTop');
     expect(dot).not.toContain('goAdmin');
   });
 
-  it('should return an empty DOT fragment when filter ids match no states', () => {
+  it('should return an empty DOT fragment when the tags match no states', () => {
     const alps: AlpsDocument = {
       alps: {
         descriptor: [
@@ -581,7 +581,7 @@ describe('DotGenerator', () => {
       }
     };
 
-    expect(generateDot(alps, 'id', new Set(['missing']))).toBe('');
+    expect(generateDot(alps, 'id', ['missing'])).toBe('');
   });
 
 });

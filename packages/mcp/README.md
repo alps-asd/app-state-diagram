@@ -76,7 +76,7 @@ Validate an ALPS profile and get detailed error feedback.
 
 **Parameters:**
 - `alps_content` or `alps_path` (required)
-- `tag` (optional): Filter to the tagged slice — space/comma-separated tags; shows the induced subgraph (tagged nodes plus endpoints of tagged transitions)
+- `tag` (optional): Draw only the states and transitions with these tags — space/comma-separated. A transition is drawn from its tagged sources (from all of them when none carries its tag); tags no transition carries draw the transitions between the states that carry any of them
 - `output` (optional): Write the SVG to this file path and return the path (recommended for large diagrams)
 
 

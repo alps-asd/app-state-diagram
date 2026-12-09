@@ -1,4 +1,4 @@
-import { extractGraph, findPaths, formatPath, findContainers, getDescriptorIdsByTags, computeVisibleNodeIds } from './graph';
+import { extractGraph, findPaths, formatPath, findContainers, getDescriptorIdsByTags, filterGraphByTags } from './graph';
 import type { AlpsDocument } from '../parser/alps-parser';
 
 const DOC: AlpsDocument = {
@@ -135,26 +135,91 @@ describe('getDescriptorIdsByTags', () => {
   });
 });
 
-describe('computeVisibleNodeIds', () => {
-  const doc = {
+describe('filterGraphByTags', () => {
+  const doc: AlpsDocument = {
     alps: {
       descriptor: [
-        { id: 'Home', type: 'semantic' as const, descriptor: [{ href: '#goCart' }] },
-        { id: 'Cart', type: 'semantic' as const },
-        { id: 'goCart', type: 'safe' as const, rt: '#Cart' },
+        { id: 'name', tag: 'data' },
+        { href: 'https://example.com/common.json#Footer', tag: 'shop' },
+        { id: 'Home', tag: 'shop home-page', descriptor: [{ href: '#name' }, { href: '#goList' }, { href: '#goCart' }] },
+        { id: 'List', tag: 'browse', descriptor: [{ href: '#goProduct' }, { href: '#goHome' }] },
+        { id: 'Product', tag: 'browse', descriptor: [{ href: '#goList' }, { href: '#goCart' }] },
+        { id: 'Cart', tag: 'shop cart-page', descriptor: [{ href: '#goHome' }] },
+        { id: 'goList', type: 'safe', rt: '#List', tag: 'browse' },
+        { id: 'goProduct', type: 'safe', rt: '#Product', tag: 'browse' },
+        { id: 'goCart', type: 'unsafe', rt: '#Cart', tag: 'buy' },
+        { id: 'goHome', type: 'safe', rt: '#Home' },
       ],
     },
   };
 
-  it('includes endpoints of tagged transitions even when the states are untagged', () => {
-    const graph = extractGraph(doc);
-    const visible = computeVisibleNodeIds(graph, new Set(['goCart']));
-    expect([...visible].sort()).toEqual(['Cart', 'Home']);
+  const slice = (tags: string[]) => {
+    const graph = filterGraphByTags(doc, tags);
+    return {
+      states: graph.states.map(state => state.id),
+      edges: graph.transitions.flatMap(trans => trans.from.map(from => `${from} ${trans.id} ${trans.to}`)).sort(),
+    };
+  };
+
+  it('draws a tagged transition only from the sources that carry a selected tag', () => {
+    expect(slice(['browse'])).toEqual({
+      states: ['List', 'Product'],
+      edges: ['List goProduct Product', 'Product goList List'],
+    });
   });
 
-  it('includes tagged states on their own', () => {
-    const graph = extractGraph(doc);
-    const visible = computeVisibleNodeIds(graph, new Set(['Cart']));
-    expect([...visible]).toEqual(['Cart']);
+  it('draws a tagged transition from all its sources when none of them carries its tag', () => {
+    expect(slice(['buy'])).toEqual({
+      states: ['Home', 'Product', 'Cart'],
+      edges: ['Home goCart Cart', 'Product goCart Cart'],
+    });
+  });
+
+  it('draws the transitions between the states of a tag that no transition carries', () => {
+    expect(slice(['shop'])).toEqual({
+      states: ['Home', 'Cart'],
+      edges: ['Cart goHome Home', 'Home goCart Cart'],
+    });
+  });
+
+  it('combines tags on transitions with tags only on states', () => {
+    expect(slice(['browse', 'shop'])).toEqual({
+      states: ['Home', 'List', 'Product', 'Cart'],
+      edges: ['Cart goHome Home', 'Home goCart Cart', 'Home goList List', 'List goProduct Product', 'Product goList List'],
+    });
+  });
+
+  it('draws the transitions between states that carry different tags no transition carries', () => {
+    expect(slice(['home-page', 'cart-page'])).toEqual({
+      states: ['Home', 'Cart'],
+      edges: ['Cart goHome Home', 'Home goCart Cart'],
+    });
+  });
+
+  it('keeps a tagged state on its own', () => {
+    expect(slice(['cart-page'])).toEqual({ states: ['Cart'], edges: [] });
+  });
+
+  it('is empty for tags only on descriptors that are not states', () => {
+    expect(slice(['data'])).toEqual({ states: [], edges: [] });
+  });
+
+  it('never draws a transition with an external rt as a source', () => {
+    const external: AlpsDocument = {
+      alps: {
+        descriptor: [
+          { id: 'Home', descriptor: [{ href: '#goRemote' }] },
+          { id: 'goRemote', type: 'safe', rt: 'other.json#Remote', tag: 'x', descriptor: [{ href: '#goHome' }] },
+          { id: 'goHome', type: 'safe', rt: '#Home', tag: 'x' },
+        ],
+      },
+    };
+    const graph = filterGraphByTags(external, ['x']);
+    expect(graph.states.map(state => state.id)).toEqual(['Home']);
+    expect(graph.transitions).toEqual([]);
+  });
+
+  it('is empty for a profile without descriptors', () => {
+    expect(filterGraphByTags({ alps: {} }, ['shop'])).toEqual({ states: [], transitions: [] });
   });
 });

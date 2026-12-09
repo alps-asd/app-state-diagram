@@ -169,21 +169,17 @@ Options:
       const resolver = new FileResolver(basePath);
       document = await resolver.resolve(document);
 
-      let filterIds: Set<string> | undefined;
-      if (tags.length > 0) {
-        filterIds = getDescriptorIdsByTags(document, tags);
-        if (filterIds.size === 0) {
-          console.error(`No descriptors match tag(s): ${tags.join(', ')}`);
-          process.exit(1);
-        }
+      if (tags.length > 0 && getDescriptorIdsByTags(document, tags).size === 0) {
+        console.error(`No descriptors match tag(s): ${tags.join(', ')}`);
+        process.exit(1);
       }
 
       // Generate DOT
       const labelMode = options.label === 'title' ? 'title' : 'id';
-      const dotContent = generateDot(document, labelMode, filterIds);
+      const dotContent = generateDot(document, labelMode, tags);
 
-      const mermaidContent = format === 'mermaid' ? generateMermaid(document, filterIds) : '';
-      if (filterIds && !(format === 'mermaid' ? mermaidContent : dotContent)) {
+      const mermaidContent = format === 'mermaid' ? generateMermaid(document, tags) : '';
+      if (tags.length > 0 && !(format === 'mermaid' ? mermaidContent : dotContent)) {
         console.error('No diagram nodes match the selected tags.');
         process.exit(1);
       }

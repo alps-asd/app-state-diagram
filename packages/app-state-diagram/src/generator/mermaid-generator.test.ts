@@ -291,30 +291,35 @@ describe('generateMermaid with tag filter', () => {
       descriptor: [
         { id: 'Home', type: 'semantic' as const, descriptor: [{ href: '#summary' }, { href: '#goCart' }, { href: '#goAdmin' }] },
         { id: 'summary', type: 'semantic' as const },
-        { id: 'Cart', type: 'semantic' as const },
+        { id: 'Cart', type: 'semantic' as const, descriptor: [{ href: '#goHome' }] },
         { id: 'AdminTop', type: 'semantic' as const },
         { id: 'goCart', type: 'safe' as const, rt: '#Cart', tag: 'cart' },
         { id: 'goAdmin', type: 'safe' as const, rt: '#AdminTop', tag: 'admin' },
+        { id: 'goHome', type: 'safe' as const, rt: '#Home' },
       ],
     },
   };
 
-  it('renders the induced subgraph for the filter ids', () => {
-    const mermaid = generateMermaid(doc, new Set(['goCart', 'Home', 'Cart']));
+  it('draws only the transitions with the selected tags', () => {
+    const mermaid = generateMermaid(doc, ['cart']);
     expect(mermaid).toContain('Home --> Cart');
     expect(mermaid).toContain('⬜ summary');
     expect(mermaid).not.toContain('AdminTop');
     expect(mermaid).not.toContain('goAdmin');
   });
 
-  it('pulls in endpoints of a tagged transition even when states are unfiltered', () => {
-    const mermaid = generateMermaid(doc, new Set(['goAdmin']));
+  it('lists in a state only the transitions drawn from it', () => {
+    expect(generateMermaid(doc, ['cart'])).not.toContain('goHome');
+  });
+
+  it('draws a tagged transition from its untagged source states', () => {
+    const mermaid = generateMermaid(doc, ['admin']);
     expect(mermaid).toContain('Home --> AdminTop');
     expect(mermaid).not.toContain('Cart');
   });
 
   it('returns an empty string when nothing matches', () => {
-    expect(generateMermaid(doc, new Set(['nothing']))).toBe('');
+    expect(generateMermaid(doc, ['nothing'])).toBe('');
   });
 
   it('is unchanged when no filter is given', () => {
