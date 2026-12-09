@@ -204,6 +204,21 @@ describe('filterGraphByTags', () => {
     expect(slice(['data'])).toEqual({ states: [], edges: [] });
   });
 
+  it('never draws a transition with an external rt as a source', () => {
+    const external: AlpsDocument = {
+      alps: {
+        descriptor: [
+          { id: 'Home', descriptor: [{ href: '#goRemote' }] },
+          { id: 'goRemote', type: 'safe', rt: 'other.json#Remote', tag: 'x', descriptor: [{ href: '#goHome' }] },
+          { id: 'goHome', type: 'safe', rt: '#Home', tag: 'x' },
+        ],
+      },
+    };
+    const graph = filterGraphByTags(external, ['x']);
+    expect(graph.states.map(state => state.id)).toEqual(['Home']);
+    expect(graph.transitions).toEqual([]);
+  });
+
   it('is empty for a profile without descriptors', () => {
     expect(filterGraphByTags({ alps: {} }, ['shop'])).toEqual({ states: [], transitions: [] });
   });

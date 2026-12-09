@@ -192,7 +192,7 @@ export function filterGraphByTags(alpsData: AlpsDocument, tags: string[]): State
   }
   // Only called with ids of top-level descriptors, which are all in tagsById.
   const tagsOf = (id: string): string[] => tagsById.get(id)!;
-  const transitionIds = new Set(graph.transitions.map(trans => trans.id));
+  const transitionIds = new Set(descriptors.filter(isTransition).map(desc => desc.id));
   const drawable = graph.transitions.filter(trans => tagsById.has(trans.to) && !transitionIds.has(trans.to));
   const transitionTags = new Set(drawable.flatMap(trans => tagsOf(trans.id)));
   const hasStateOnlyTag = (id: string): boolean => tagsOf(id).some(tag => !transitionTags.has(tag));
