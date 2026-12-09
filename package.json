@@ -1,6 +1,6 @@
 {
   "name": "app-state-diagram",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "private": true,
   "description": "ALPS (Application-Level Profile Semantics) tooling monorepo",
   "keywords": [
