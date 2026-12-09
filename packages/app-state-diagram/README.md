@@ -17,36 +17,21 @@ npm install -g @alps-asd/app-state-diagram
 ## CLI Usage
 
 ```bash
-# Generate HTML documentation
 asd profile.json
-asd profile.xml -o output.html
-
-# Generate SVG diagram
-asd profile.json -m svg
-
-# Generate DOT format (Graphviz)
-asd profile.json -m dot
-
-# Validate only
-asd profile.json --validate
-
-# Watch mode with live reload
-asd -w profile.json
-
-# Merge ALPS profiles
-asd merge base.json partial.json
 ```
 
-### Options
+This writes `profile.html` next to the profile: the state diagram and a table of every descriptor in one page, with a 3D view of the diagram (press `3`). The profile can be JSON or XML.
 
-| Option | Description |
-|--------|-------------|
-| `-o, --output <file>` | Output file path |
-| `-f, --format <format>` | Output format: `html` (default), `svg`, `dot`, `mermaid` |
-| `-w, --watch` | Watch mode with live reload |
-| `--tag <tags>` | Only the parts tagged with any of these tags: `--tag flow-a,flow-b`, `--tag "flow-a flow-b"` or `--tag flow-a --tag flow-b`. `svg`, `dot` and `mermaid` only |
-| `--validate` | Validate only, no output |
-| `--no-3d` | Leave the 3D view (press `3` in the page) out of the HTML |
+| Command | What it does |
+|---------|--------------|
+| `asd -o index.html profile.json` | Writes the page to `index.html` |
+| `asd -f svg profile.json` | Writes only the diagram, to `profile.svg`. `-f dot` and `-f mermaid` write `profile.dot` and `profile.mmd` |
+| `asd -f svg --tag flow-a profile.json` | Writes only the part of the diagram tagged `flow-a` (`--tag flow-a,flow-b` for several). Works with `svg`, `dot` and `mermaid` |
+| `asd --validate profile.json` | Lists the errors, warnings and suggestions in the profile, and exits with 1 if there is an error. Writes no file |
+| `asd -w profile.json` | Opens the profile in the online editor in Chrome, and updates it there each time you save the file. Set `CHROME_PATH` to the Chrome executable if it is not at the macOS default path |
+| `asd merge base.json partial.json` | Moves the descriptors of `partial.json` into `base.json`. See Merge Command below |
+
+Run `asd -h` to see all options.
 
 ### Merge Command
 
