@@ -20,7 +20,7 @@ npm install -g @alps-asd/app-state-diagram
 asd profile.json
 ```
 
-This writes `profile.html` next to the profile: the state diagram and a table of every descriptor in one page, with a 3D view of the diagram (press `3`). The profile can be JSON or XML.
+This writes `profile.html` next to the profile: the state diagram and a table of its descriptors in one page, with a 3D view of the diagram (press `3`). The profile can be JSON or XML.
 
 | Command | What it does |
 |---------|--------------|
