@@ -99,6 +99,12 @@ td a:hover{text-decoration:underline;}
 .doc-tag{background-color:#FFFBEA;border-color:#FFE8A1;color:#8A6D1B;border:1px solid #FFE8A1;padding:3px 8px;font-size:0.8em;border-radius:4px;}
 .doc-tag.clickable{cursor:pointer;}
 .doc-tag.clickable:hover{background-color:#FFF3CC;}
+/* ?embed=1: the diagram alone, fitted to the frame width */
+html.asd-embed .markdown-body{padding:0;}
+html.asd-embed .markdown-body > :not(#svg-container){display:none !important;}
+html.asd-embed #svg-container{overflow-x:auto;margin:0;}
+html.asd-embed #svg-container #svg-graph{flex-shrink:1;width:100%;}
+html.asd-embed #svg-container #svg-graph svg{max-width:100% !important;width:auto !important;height:auto !important;margin:0 auto;}
 /* 3D browse mode */
 #asd3d-overlay{position:fixed;inset:0;z-index:9999;background:#0b1226;display:none;}
 #asd3d-overlay.active{display:block;}
@@ -157,6 +163,46 @@ td a:hover{text-decoration:underline;}
 .asd3d-settings-note[hidden]{display:none;}
 </style>
 <script>
+function isEmbedMode(search) {
+    return new URLSearchParams(search).get('embed') === '1';
+}
+
+function fullViewUrl(href, id) {
+    const url = new URL(href);
+    url.searchParams.delete('embed');
+    url.hash = '#' + encodeURIComponent(id);
+    return url.toString();
+}
+
+function limitEmbedShrink(svg) {
+    const minZoom = 0.6;
+    svg.style.minWidth = Math.ceil(svg.width.baseVal.value * minZoom) + 'px';
+}
+
+function fitViewBoxToContent(svg) {
+    const view = svg.viewBox.baseVal;
+    const drawn = svg.getBBox();
+    if (!view.width || !view.height || !drawn.width || !drawn.height)
+        return;
+    const left = Math.min(view.x, drawn.x);
+    const top = Math.min(view.y, drawn.y);
+    const width = Math.max(view.x + view.width, drawn.x + drawn.width) - left;
+    const height = Math.max(view.y + view.height, drawn.y + drawn.height) - top;
+    svg.width.baseVal.valueInSpecifiedUnits *= width / view.width;
+    svg.height.baseVal.valueInSpecifiedUnits *= height / view.height;
+    svg.setAttribute('viewBox', [left, top, width, height].join(' '));
+}
+
+const asdEmbed = isEmbedMode(window.location.search);
+if (asdEmbed) document.documentElement.classList.add('asd-embed');
+
+function fitRenderedSvg() {
+    const svg = document.querySelector('#svg-graph svg');
+    if (!svg) return;
+    fitViewBoxToContent(svg);
+    if (asdEmbed) limitEmbedShrink(svg);
+}
+
 // ALPS relationship data for parent-child highlighting
 window.alpsRelationships = {"parentOf":{"goToCatalog":["Home","Book","Category","ShoppingCart"],"goToCart":["Home","Catalog","Checkout","Payment"],"goListBooks":["Catalog"],"goSearchBooks":["Catalog"],"goGetCategories":["Catalog"],"goToBookDetails":["Catalog","Category"],"goToCategory":["Catalog"],"Book":["Catalog"],"id":["Book","Category","goToBookDetails","goToCategory","doAddToCart","doUpdateQuantity","doRemoveFromCart"],"title":["Book","Category"],"author":["Book"],"isbn":["Book"],"price":["Book"],"category":["Book"],"doAddToCart":["Book"],"totalAmount":["ShoppingCart"],"goListCartItems":["ShoppingCart"],"doUpdateQuantity":["ShoppingCart"],"doRemoveFromCart":["ShoppingCart"],"goToCheckout":["ShoppingCart"],"doUserInfo":["Checkout"],"doShippingInfo":["Checkout"],"goToPayment":["Checkout"],"paymentMethod":["Payment","doPaymentInfo"],"doPaymentInfo":["Payment"],"doPlaceOrder":["Payment"],"goOrderDetails":["Payment"],"goToHome":["Payment"],"query":["goSearchBooks"],"quantity":["doAddToCart","doUpdateQuantity"],"userName":["doUserInfo"],"userEmail":["doUserInfo"],"shippingAddress":["doShippingInfo"]},"childrenOf":{"Home":["goToCatalog","goToCart"],"Catalog":["goListBooks","goSearchBooks","goGetCategories","goToBookDetails","goToCategory","goToCart","Book"],"Book":["id","title","author","isbn","price","category","doAddToCart","goToCatalog"],"Category":["id","title","goToCatalog","goToBookDetails"],"ShoppingCart":["totalAmount","goListCartItems","doUpdateQuantity","doRemoveFromCart","goToCheckout","goToCatalog"],"Checkout":["doUserInfo","doShippingInfo","goToPayment","goToCart"],"Payment":["paymentMethod","doPaymentInfo","doPlaceOrder","goOrderDetails","goToHome","goToCart"],"goToBookDetails":["id"],"goSearchBooks":["query"],"goToCategory":["id"],"doAddToCart":["id","quantity"],"doUpdateQuantity":["id","quantity"],"doRemoveFromCart":["id"],"doUserInfo":["userName","userEmail"],"doShippingInfo":["shippingAddress"],"doPaymentInfo":["paymentMethod"]}};
 
@@ -186,22 +232,24 @@ function setDescriptorHash(id) {
     window.history.replaceState(null, '', url.toString());
 }
 
+// One listener on the container, so a redrawn diagram needs no new handlers.
 function setupSvgEventHandlers() {
-    // Add click handlers to all SVG elements with href="#something"
-    const svgLinks = document.querySelectorAll('svg a[href^="#"], svg a[*|href^="#"]');
+    document.getElementById('svg-graph').addEventListener('click', function(e) {
+        const link = e.target.closest('a');
+        if (!link) return;
+        const href = link.getAttribute('href') || link.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
+        if (!href || !href.startsWith('#')) return;
+        e.preventDefault();
+        e.stopPropagation();
 
-    svgLinks.forEach(link => {
-        link.addEventListener('click', function(e) {
-            e.preventDefault();
-            e.stopPropagation();
-
-            const href = this.getAttribute('href') || this.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
-            if (href && href.startsWith('#')) {
-                const id = href.substring(1);
-                setDescriptorHash(id);
-                scrollToDescriptor(id);
-            }
-        });
+        const id = href.substring(1);
+        if (asdEmbed) {
+            // no table to scroll to: open the full page on this descriptor
+            window.open(fullViewUrl(window.location.href, id), '_blank', 'noopener');
+            return;
+        }
+        setDescriptorHash(id);
+        scrollToDescriptor(id);
     });
 }
 
@@ -1561,16 +1609,6 @@ updateTagOnlyControl();
 // Label mode switching
 window.alpsData = {"alps":{"title":"ALPS Book Store","descriptor":[{"id":"id","title":"Identifier","tag":"core","def":"https://schema.org/identifier","doc":"Unique identifier for each resource. UUID or auto-generated integer."},{"id":"title","title":"Title","tag":"catalog","def":"https://schema.org/name","doc":"Title of book or category name. String with a maximum of 200 characters."},{"id":"author","title":"Author","tag":"catalog","def":"https://schema.org/author","doc":"Name of the book's author. For multiple authors, names are comma-separated."},{"id":"isbn","title":"ISBN","tag":"catalog","def":"https://schema.org/isbn","doc":"International Standard Book Number. Formatted as ISBN-13 with hyphens."},{"id":"price","title":"Price","tag":"commerce","def":"https://schema.org/price","doc":"Sales price of the book. Pre-tax amount in JPY currency."},{"id":"category","title":"Category","tag":"catalog","def":"https://schema.org/category","doc":"Genre or category of the book. Books may belong to multiple categories."},{"id":"quantity","title":"Quantity","tag":"commerce","def":"https://schema.org/quantityValue","doc":"Quantity of books in the cart. Integer value greater than or equal to 1."},{"id":"totalAmount","title":"Total Amount","tag":"commerce","def":"https://schema.org/totalPrice","doc":"Total amount for an order or cart contents. Displayed with tax included."},{"id":"userName","title":"User Name","tag":"customer","def":"https://schema.org/name","doc":"Name of the customer. First and last name separated by a space."},{"id":"userEmail","title":"Email Address","tag":"customer","def":"https://schema.org/email","doc":"Customer's contact email address. Used for sending order confirmation emails."},{"id":"shippingAddress","title":"Shipping Address","tag":"shipping","def":"https://schema.org/address","doc":"Delivery address for products. Includes postal code, prefecture, city, street address, and building name."},{"id":"paymentMethod","title":"Payment Method","tag":"payment","def":"https://schema.org/paymentMethod","doc":"Method of payment for the order. Options include credit card, cash on delivery, bank transfer, etc."},{"id":"query","title":"Search Query","tag":"catalog","doc":"Keywords or conditions used for book searches. Can search by title, author name, ISBN, etc."},{"id":"Home","title":"Home Screen","tag":"navigation","def":"https://schema.org/WebPage","doc":"Starting point of the application. Displays site-wide navigation and promotional information.","descriptor":[{"href":"#goToCatalog"},{"href":"#goToCart"}]},{"id":"Catalog","title":"Book Catalog","tag":"catalog","def":"https://schema.org/CollectionPage","doc":"Screen displaying all books. Provides category filtering, keyword search, and sorting functions. Default display is ordered by recent additions.","descriptor":[{"href":"#goListBooks"},{"href":"#goSearchBooks"},{"href":"#goGetCategories"},{"href":"#goToBookDetails"},{"href":"#goToCategory"},{"href":"#goToCart"},{"href":"#Book"}]},{"id":"Book","title":"Book","tag":"catalog","def":"https://schema.org/Book","doc":"Screen displaying individual book information. Shows detailed information, reviews, and related books. Items can be added to cart from this screen.","descriptor":[{"href":"#id"},{"href":"#title"},{"href":"#author"},{"href":"#isbn"},{"href":"#price"},{"href":"#category"},{"href":"#doAddToCart"},{"href":"#goToCatalog"}]},{"id":"Category","title":"Category","tag":"catalog","def":"https://schema.org/Category","doc":"Book genre classification. May have a hierarchical structure with parent and child categories.","descriptor":[{"href":"#id"},{"href":"#title"},{"href":"#goToCatalog"},{"href":"#goToBookDetails"}]},{"id":"ShoppingCart","title":"Shopping Cart","tag":"cart","def":"https://schema.org/ShoppingCart","doc":"Cart containing books the user intends to purchase. Allows quantity changes, deletion, and total amount confirmation. Managed on a session basis.","descriptor":[{"href":"#totalAmount"},{"href":"#goListCartItems"},{"href":"#doUpdateQuantity"},{"href":"#doRemoveFromCart"},{"href":"#goToCheckout"},{"href":"#goToCatalog"}]},{"id":"Checkout","title":"Checkout Screen","tag":"checkout","doc":"Purchase procedure screen. Input user information, delivery destination, and proceed to payment. Displays final confirmation before order is placed.","descriptor":[{"href":"#doUserInfo"},{"href":"#doShippingInfo"},{"href":"#goToPayment"},{"href":"#goToCart"}]},{"id":"Payment","title":"Payment Screen","tag":"payment","doc":"Screen for entering payment information, confirming the order, and displaying order completion details. Handles payment method selection, payment validation, order placement, and shows order number, total amount, and estimated delivery date upon completion. A confirmation email is sent automatically.","descriptor":[{"href":"#paymentMethod"},{"href":"#doPaymentInfo"},{"href":"#doPlaceOrder"},{"href":"#goOrderDetails"},{"href":"#goToHome"},{"href":"#goToCart"}]},{"id":"goToHome","type":"safe","title":"Go to Home Screen","rt":"#Home","doc":"Navigate to the application's home screen. Accessible from any screen."},{"id":"goToCatalog","type":"safe","title":"Go to Catalog Screen","rt":"#Catalog","doc":"Navigate to the book catalog list screen. All books are displayed."},{"id":"goToBookDetails","type":"safe","title":"Go to Book Details Screen","rt":"#Book","doc":"Navigate to the detailed information screen for the selected book. Book ID must be specified.","descriptor":[{"href":"#id"}]},{"id":"goToCart","type":"safe","title":"Go to Cart Screen","rt":"#ShoppingCart","doc":"Navigate to the screen displaying the contents of the current shopping cart."},{"id":"goToCheckout","type":"safe","title":"Go to Checkout Screen","rt":"#Checkout","doc":"Navigate to the screen to confirm cart contents and proceed with purchase. Cannot transition if cart is empty."},{"id":"goToPayment","type":"safe","title":"Go to Payment Screen","rt":"#Payment","doc":"Navigate to the payment screen to input payment information and complete the order."},{"id":"goListBooks","type":"safe","title":"Get Book List","rt":"#Catalog","tag":"catalog","rel":"collection","doc":"Retrieve list of all books in the catalog. Can specify pagination (default 20 items/page) and sort order (newest, price, popularity, etc.)."},{"id":"goSearchBooks","type":"safe","title":"Search Books","rt":"#Catalog","tag":"catalog","rel":"collection","doc":"Search for books based on specified search query. Can search across multiple fields including title, author name, content description, ISBN, etc.","descriptor":[{"href":"#query"}]},{"id":"goGetCategories","type":"safe","title":"Get Category List","rt":"#Catalog","tag":"catalog","rel":"collection","doc":"Retrieve list of all available book categories. For hierarchical categories, parent-child relationships are also returned."},{"id":"goToCategory","type":"safe","title":"Go to Category Screen","rt":"#Category","tag":"catalog","doc":"Navigate to the category detail screen to view books filtered by the selected category.","descriptor":[{"href":"#id"}]},{"id":"doAddToCart","type":"unsafe","title":"Add to Cart","rt":"#ShoppingCart","tag":"cart","rel":"collection","doc":"Add the specified book to the shopping cart. If already in the cart, quantity is increased. Orders exceeding stock will result in an error.","descriptor":[{"href":"#id"},{"href":"#quantity"}]},{"id":"goListCartItems","type":"safe","title":"Get Cart Items List","rt":"#ShoppingCart","tag":"cart","rel":"collection","doc":"Retrieve all products in the current shopping cart, including their quantities, subtotals, and total amount."},{"id":"doUpdateQuantity","type":"idempotent","title":"Update Cart Item Quantity","rt":"#ShoppingCart","tag":"cart","doc":"Update the quantity of a specific product in the cart. Values less than or equal to 0 cannot be specified. Quantities exceeding stock will result in an error.","descriptor":[{"href":"#id"},{"href":"#quantity"}]},{"id":"doRemoveFromCart","type":"idempotent","title":"Remove Item from Cart","rt":"#ShoppingCart","tag":"cart","doc":"Completely remove the specified item from the cart. If the item does not exist in the cart, no changes are made.","descriptor":[{"href":"#id"}]},{"id":"doUserInfo","type":"unsafe","title":"Input User Information","rt":"#Checkout","tag":"customer","doc":"Input customer's name and email address. Email address is validated using regular expressions.","descriptor":[{"href":"#userName"},{"href":"#userEmail"}]},{"id":"doShippingInfo","type":"unsafe","title":"Input Shipping Information","rt":"#Checkout","tag":"shipping","doc":"Input product delivery address. Features automatic address input using postal code lookup.","descriptor":[{"href":"#shippingAddress"}]},{"id":"doPaymentInfo","type":"unsafe","title":"Input Payment Information","rt":"#Payment","tag":"payment","doc":"Select order payment method and input necessary payment information. When credit card is selected, card information is input and validated.","descriptor":[{"href":"#paymentMethod"}]},{"id":"doPlaceOrder","type":"unsafe","title":"Place Order","rt":"#Payment","tag":"order","doc":"Confirm order based on user input information, process payment, and display order confirmation details on the payment screen. Payment processing is executed, inventory is secured, and a confirmation email is sent. This operation cannot be reversed."},{"id":"goOrderDetails","type":"safe","title":"Display Order Details","rt":"#Payment","tag":"order","doc":"Display detailed information for the confirmed order on the payment screen. Includes order number, list of purchased products, total amount, delivery destination, payment method, etc."}],"doc":"ALPS profile for managing an online bookstore catalog and defining the user purchase flow. This profile provides semantic definitions for both RESTful APIs and UI.","link":[{"rel":"issue","href":"https://github.com/example/online-bookstore-api/issues","title":""}]}};
 
-function getSelectedDescriptorIds() {
-    const ids = new Set();
-    getSelectedTags().forEach(tag => {
-        (tagDescriptorMap[tag] || []).forEach(id => {
-            if (id) ids.add(id);
-        });
-    });
-    return ids;
-}
-
 function escapeDotId(id) {
     if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(id)) {
         return id;
@@ -1600,7 +1638,7 @@ function findSourceStatesForTransition(transitionId, descriptors) {
     return sources;
 }
 
-function collectVisibleDiagram(data, filterIds) {
+function collectVisibleDiagram(data, selectedTags) {
     const descriptors = data.alps?.descriptor || [];
     const transitions = descriptors.filter(d => d.type && d.rt);
     const rtTargets = new Set(transitions.map(t => t.rt.replace('#', '')));
@@ -1612,34 +1650,55 @@ function collectVisibleDiagram(data, filterIds) {
         targetState: trans.rt.replace('#', ''),
         sourceStates: findSourceStatesForTransition(trans.id, descriptors),
     }));
-    if (!filterIds || filterIds.size === 0) {
+    if (!selectedTags || selectedTags.length === 0) {
         return { states, transitionEntries };
     }
-    const diagramNodeIds = new Set(rtTargets);
-    transitionEntries.forEach(entry => {
-        entry.sourceStates.forEach(sourceState => diagramNodeIds.add(sourceState));
+    const selected = new Set(selectedTags.filter(Boolean));
+    const tagsById = new Map();
+    descriptors.forEach(d => {
+        if (d.id)
+            tagsById.set(d.id, (d.tag || '').split(/\s+/).filter(tag => selected.has(tag)));
     });
-    const diagramNodes = descriptors.filter(d => d.id && diagramNodeIds.has(d.id));
-    const visibleNodeIds = new Set();
-    diagramNodes.forEach(node => {
-        if (filterIds.has(node.id)) {
-            visibleNodeIds.add(node.id);
+    const tagsOf = (id) => tagsById.get(id) || [];
+    const transitionIds = new Set(transitionEntries.map(entry => entry.trans.id));
+    const isState = (id) => tagsById.has(id) && !transitionIds.has(id);
+    const shown = new Set();
+    transitionEntries.forEach(entry => {
+        [entry.targetState, ...entry.sourceStates].forEach(id => {
+            if (isState(id) && tagsOf(id).length > 0)
+                shown.add(id);
+        });
+    });
+    const drawable = transitionEntries
+        .filter(entry => isState(entry.targetState))
+        .map(entry => ({ ...entry, sourceStates: entry.sourceStates.filter(isState) }));
+    const transitionTags = new Set(drawable.flatMap(entry => tagsOf(entry.trans.id)));
+    const hasStateOnlyTag = (id) => tagsOf(id).some(tag => !transitionTags.has(tag));
+    const visibleTransitionEntries = [];
+    drawable.forEach(entry => {
+        const sources = entry.sourceStates;
+        const from = new Set();
+        const ownTags = tagsOf(entry.trans.id);
+        if (ownTags.length > 0) {
+            shown.add(entry.targetState);
+            sources.filter(source => tagsOf(source).length > 0).forEach(source => from.add(source));
+            ownTags.forEach(tag => {
+                if (!sources.some(source => tagsOf(source).includes(tag))) {
+                    sources.forEach(source => from.add(source));
+                }
+            });
+        }
+        if (hasStateOnlyTag(entry.targetState)) {
+            sources.filter(hasStateOnlyTag).forEach(source => from.add(source));
+        }
+        if (from.size > 0) {
+            from.forEach(source => shown.add(source));
+            shown.add(entry.targetState);
+            visibleTransitionEntries.push({ ...entry, sourceStates: Array.from(from) });
         }
     });
-    transitionEntries.forEach(entry => {
-        if (filterIds.has(entry.trans.id)) {
-            visibleNodeIds.add(entry.targetState);
-            entry.sourceStates.forEach(sourceState => visibleNodeIds.add(sourceState));
-        }
-    });
-    const visibleStates = diagramNodes.filter(node => node.id && visibleNodeIds.has(node.id));
-    const visibleTransitionEntries = transitionEntries
-        .map(entry => ({
-        ...entry,
-        sourceStates: entry.sourceStates.filter(sourceState => visibleNodeIds.has(sourceState) && visibleNodeIds.has(entry.targetState)),
-    }))
-        .filter(entry => entry.sourceStates.length > 0);
-    if (visibleStates.length === 0 && visibleTransitionEntries.length === 0) {
+    const visibleStates = descriptors.filter(d => d.id && shown.has(d.id));
+    if (visibleStates.length === 0) {
         return null;
     }
     return { states: visibleStates, transitionEntries: visibleTransitionEntries };
@@ -1843,7 +1902,7 @@ async function regenerateSvg(labelMode) {
     svgGraph.innerHTML = '<p>Regenerating diagram...</p>';
 
     try {
-        const diagram = collectVisibleDiagram(window.alpsData, isTagOnlyMode() ? getSelectedDescriptorIds() : null);
+        const diagram = collectVisibleDiagram(window.alpsData, isTagOnlyMode() ? getSelectedTags() : null);
         syncDescriptorTable(diagram);
         if (!diagram) {
             svgGraph.innerHTML = '<p class="empty-diagram-message">No diagram nodes match the selected tags.</p>';
@@ -1853,7 +1912,7 @@ async function regenerateSvg(labelMode) {
         if (regeneration !== latestRegeneration) return;
         const svgString = vizInstance.renderString(generateDotFromDiagram(diagram, labelMode), { format: 'svg' });
         svgGraph.innerHTML = svgString;
-        setupSvgEventHandlers();
+        fitRenderedSvg();
         applySelectedTagsToDiagram();
         if (hasExplicitSizeMode) {
             applySizeMode(getCurrentSizeMode());
@@ -1915,7 +1974,8 @@ function applySizeMode(sizeMode, explicit = false) {
             const scrollDiff = selectorTopAfter - selectorTopBefore;
             window.scrollTo({ top: window.scrollY + scrollDiff, behavior: 'instant' });
         }
-        if (normalizedSize === 'original' || normalizedSize === 'half') {
+        // an embedded diagram opens at the start of its flow
+        if (!asdEmbed && (normalizedSize === 'original' || normalizedSize === 'half')) {
             centerSvgScroll();
         }
     });
@@ -2024,7 +2084,21 @@ function centerSvgScroll() {
     }
 }
 
+fitRenderedSvg();
 applyUrlState();
+// WebKit reports a ResizeObserver loop error for an observer registered while this script runs, so a timer registers them.
+// rAF keeps each callback's layout change out of the observer's own loop.
+setTimeout(() => {
+    // fits a diagram drawn while hidden once it is shown
+    new ResizeObserver(() => requestAnimationFrame(fitRenderedSvg)).observe(document.getElementById('svg-graph'));
+    if (asdEmbed && window.parent !== window) {
+        const svgContainer = document.getElementById('svg-container');
+        new ResizeObserver(() => requestAnimationFrame(() => {
+            const height = Math.ceil(svgContainer.getBoundingClientRect().height);
+            window.parent.postMessage({ type: 'diagramResized', height }, '*');
+        })).observe(svgContainer);
+    }
+});
 document.addEventListener('DOMContentLoaded', autoSelectSizeMode);
 window.addEventListener('resize', autoSelectSizeMode);
 
@@ -2083,6 +2157,7 @@ window.loadText = async function(text) {
 </script>
 <script>window.ASD3D_THEME = "botanical";</script>
 <script>
+if (!asdEmbed) {
 // ===== 3D Browse Mode =====
 // Fullscreen WebGL exploration of the state diagram. Three.js and 3d-force-graph
 // are lazy-loaded from CDN on first use so the 2D page stays untouched.
@@ -2313,7 +2388,7 @@ window.loadText = async function(text) {
         return '';
     }
 
-    function buildGraphModel(filterIds) {
+    function buildGraphModel(filterTags) {
         var data = window.alpsData || {};
         var descriptors = (data.alps && data.alps.descriptor) || [];
         var flatMap = buildFlatMap(descriptors, {});
@@ -2334,26 +2409,10 @@ window.loadText = async function(text) {
 
         var visibleNodeIds = diagramNodeIds;
         var visibleEntries = transitionEntries;
-        if (filterIds && filterIds.size > 0) {
-            visibleNodeIds = new Set();
-            diagramNodeIds.forEach(function (id) { if (filterIds.has(id)) visibleNodeIds.add(id); });
-            transitionEntries.forEach(function (entry) {
-                if (filterIds.has(entry.trans.id)) {
-                    visibleNodeIds.add(entry.targetState);
-                    entry.sourceStates.forEach(function (s) { visibleNodeIds.add(s); });
-                }
-            });
-            visibleEntries = transitionEntries
-                .map(function (entry) {
-                    return {
-                        trans: entry.trans,
-                        targetState: entry.targetState,
-                        sourceStates: entry.sourceStates.filter(function (s) {
-                            return visibleNodeIds.has(s) && visibleNodeIds.has(entry.targetState);
-                        })
-                    };
-                })
-                .filter(function (entry) { return entry.sourceStates.length > 0; });
+        if (filterTags && filterTags.length > 0) {
+            var diagram = collectVisibleDiagram(data, filterTags);
+            visibleNodeIds = new Set(diagram ? diagram.states.map(function (d) { return d.id; }) : []);
+            visibleEntries = diagram ? diagram.transitionEntries : [];
         }
 
         function collectChildren(d, semanticOnly) {
@@ -3895,8 +3954,7 @@ window.loadText = async function(text) {
         lastTagKey = key;
         lastAlpsData = dataRef;
         lastLabelMode = getCurrentLabelMode();
-        var filterIds = getSelectedTags().length > 0 ? getSelectedDescriptorIds() : null;
-        var model = buildGraphModel(filterIds);
+        var model = buildGraphModel(getSelectedTags());
         disposeAllNodeSprites();
         CHIP_PX_MIN = model.nodes.length > 400 ? 10 : 12;
         currentNodes = model.nodes;
@@ -4479,6 +4537,7 @@ window.loadText = async function(text) {
         }
     } catch (e) {}
 })();
+}
 </script>
 </body>
 </html>
