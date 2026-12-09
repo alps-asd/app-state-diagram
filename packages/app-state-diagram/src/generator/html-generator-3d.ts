@@ -350,7 +350,7 @@ export const asd3dScript = `// ===== 3D Browse Mode =====
         return '';
     }
 
-    function buildGraphModel(filterIds) {
+    function buildGraphModel(filterTags) {
         var data = window.alpsData || {};
         var descriptors = (data.alps && data.alps.descriptor) || [];
         var flatMap = buildFlatMap(descriptors, {});
@@ -371,26 +371,10 @@ export const asd3dScript = `// ===== 3D Browse Mode =====
 
         var visibleNodeIds = diagramNodeIds;
         var visibleEntries = transitionEntries;
-        if (filterIds && filterIds.size > 0) {
-            visibleNodeIds = new Set();
-            diagramNodeIds.forEach(function (id) { if (filterIds.has(id)) visibleNodeIds.add(id); });
-            transitionEntries.forEach(function (entry) {
-                if (filterIds.has(entry.trans.id)) {
-                    visibleNodeIds.add(entry.targetState);
-                    entry.sourceStates.forEach(function (s) { visibleNodeIds.add(s); });
-                }
-            });
-            visibleEntries = transitionEntries
-                .map(function (entry) {
-                    return {
-                        trans: entry.trans,
-                        targetState: entry.targetState,
-                        sourceStates: entry.sourceStates.filter(function (s) {
-                            return visibleNodeIds.has(s) && visibleNodeIds.has(entry.targetState);
-                        })
-                    };
-                })
-                .filter(function (entry) { return entry.sourceStates.length > 0; });
+        if (filterTags && filterTags.length > 0) {
+            var diagram = collectVisibleDiagram(data, filterTags);
+            visibleNodeIds = new Set(diagram ? diagram.states.map(function (d) { return d.id; }) : []);
+            visibleEntries = diagram ? diagram.transitionEntries : [];
         }
 
         function collectChildren(d, semanticOnly) {
@@ -1932,8 +1916,7 @@ export const asd3dScript = `// ===== 3D Browse Mode =====
         lastTagKey = key;
         lastAlpsData = dataRef;
         lastLabelMode = getCurrentLabelMode();
-        var filterIds = getSelectedTags().length > 0 ? getSelectedDescriptorIds() : null;
-        var model = buildGraphModel(filterIds);
+        var model = buildGraphModel(getSelectedTags());
         disposeAllNodeSprites();
         CHIP_PX_MIN = model.nodes.length > 400 ? 10 : 12;
         currentNodes = model.nodes;

@@ -620,16 +620,6 @@ updateTagOnlyControl();
 // Label mode switching
 window.alpsData = ${escapeJsonForScript(alpsData)};
 
-function getSelectedDescriptorIds() {
-    const ids = new Set();
-    getSelectedTags().forEach(tag => {
-        (tagDescriptorMap[tag] || []).forEach(id => {
-            if (id) ids.add(id);
-        });
-    });
-    return ids;
-}
-
 function escapeDotId(id) {
     if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(id)) {
         return id;
@@ -781,7 +771,7 @@ async function regenerateSvg(labelMode) {
     svgGraph.innerHTML = '<p>Regenerating diagram...</p>';
 
     try {
-        const diagram = collectVisibleDiagram(window.alpsData, isTagOnlyMode() ? getSelectedDescriptorIds() : null);
+        const diagram = collectVisibleDiagram(window.alpsData, isTagOnlyMode() ? getSelectedTags() : null);
         syncDescriptorTable(diagram);
         if (!diagram) {
             svgGraph.innerHTML = '<p class="empty-diagram-message">No diagram nodes match the selected tags.</p>';

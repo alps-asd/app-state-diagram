@@ -39,12 +39,15 @@ export function findSourceStatesForTransition(
 }
 
 /**
- * States and transitions to draw. With filterIds, only the descriptors in it,
- * plus the states they connect; null when that leaves nothing.
+ * States and transitions to draw. With selectedTags, only the transitions and
+ * states that carry a selected tag: a transition is drawn from its sources that
+ * carry a selected tag, and from all its sources for each of its tags that none
+ * of them carries. Tags that no transition carries show the transitions
+ * between the states that carry any of them. Null when that leaves nothing.
  */
 export function collectVisibleDiagram(
   data: AlpsDocument,
-  filterIds: Set<string> | null
+  selectedTags: string[] | null
 ): VisibleDiagram | null {
   const descriptors = data.alps?.descriptor || [];
   const transitions = descriptors.filter(d => d.type && d.rt);
@@ -58,40 +61,58 @@ export function collectVisibleDiagram(
       sourceStates: findSourceStatesForTransition(trans.id as string, descriptors),
     }));
 
-  if (!filterIds || filterIds.size === 0) {
+  if (!selectedTags || selectedTags.length === 0) {
     return { states, transitionEntries };
   }
 
-  const diagramNodeIds = new Set(rtTargets);
-  transitionEntries.forEach(entry => {
-    entry.sourceStates.forEach(sourceState => diagramNodeIds.add(sourceState));
+  const selected = new Set(selectedTags.filter(Boolean));
+  const tagsById = new Map<string, string[]>();
+  descriptors.forEach(d => {
+    if (d.id) tagsById.set(d.id, (d.tag || '').split(/\s+/).filter(tag => selected.has(tag)));
   });
-  const diagramNodes = descriptors.filter(d => d.id && diagramNodeIds.has(d.id));
+  const tagsOf = (id: string): string[] => tagsById.get(id) || [];
+  const transitionIds = new Set(transitionEntries.map(entry => entry.trans.id as string));
+  const isState = (id: string): boolean => tagsById.has(id) && !transitionIds.has(id);
 
-  const visibleNodeIds = new Set<string>();
-  diagramNodes.forEach(node => {
-    if (filterIds.has(node.id as string)) {
-      visibleNodeIds.add(node.id as string);
+  const shown = new Set<string>();
+  transitionEntries.forEach(entry => {
+    [entry.targetState, ...entry.sourceStates].forEach(id => {
+      if (isState(id) && tagsOf(id).length > 0) shown.add(id);
+    });
+  });
+
+  const drawable = transitionEntries
+    .filter(entry => isState(entry.targetState))
+    .map(entry => ({ ...entry, sourceStates: entry.sourceStates.filter(isState) }));
+  const transitionTags = new Set(drawable.flatMap(entry => tagsOf(entry.trans.id as string)));
+  const hasStateOnlyTag = (id: string): boolean => tagsOf(id).some(tag => !transitionTags.has(tag));
+
+  const visibleTransitionEntries: TransitionEntry[] = [];
+  drawable.forEach(entry => {
+    const sources = entry.sourceStates;
+    const from = new Set<string>();
+    const ownTags = tagsOf(entry.trans.id as string);
+    if (ownTags.length > 0) {
+      shown.add(entry.targetState);
+      sources.filter(source => tagsOf(source).length > 0).forEach(source => from.add(source));
+      ownTags.forEach(tag => {
+        if (!sources.some(source => tagsOf(source).includes(tag))) {
+          sources.forEach(source => from.add(source));
+        }
+      });
+    }
+    if (hasStateOnlyTag(entry.targetState)) {
+      sources.filter(hasStateOnlyTag).forEach(source => from.add(source));
+    }
+    if (from.size > 0) {
+      from.forEach(source => shown.add(source));
+      shown.add(entry.targetState);
+      visibleTransitionEntries.push({ ...entry, sourceStates: Array.from(from) });
     }
   });
-  transitionEntries.forEach(entry => {
-    if (filterIds.has(entry.trans.id as string)) {
-      visibleNodeIds.add(entry.targetState);
-      entry.sourceStates.forEach(sourceState => visibleNodeIds.add(sourceState));
-    }
-  });
 
-  const visibleStates = diagramNodes.filter(node => node.id && visibleNodeIds.has(node.id));
-  const visibleTransitionEntries = transitionEntries
-    .map(entry => ({
-      ...entry,
-      sourceStates: entry.sourceStates.filter(
-        sourceState => visibleNodeIds.has(sourceState) && visibleNodeIds.has(entry.targetState)
-      ),
-    }))
-    .filter(entry => entry.sourceStates.length > 0);
-
-  if (visibleStates.length === 0 && visibleTransitionEntries.length === 0) {
+  const visibleStates = descriptors.filter(d => d.id && shown.has(d.id));
+  if (visibleStates.length === 0) {
     return null;
   }
   return { states: visibleStates, transitionEntries: visibleTransitionEntries };

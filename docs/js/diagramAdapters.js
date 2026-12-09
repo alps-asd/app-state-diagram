@@ -916,16 +916,6 @@ updateTagOnlyControl();
 // Label mode switching
 const alpsData = ${escapeJsonForScript(alpsData)};
 
-function getSelectedDescriptorIds() {
-    const ids = new Set();
-    getSelectedTags().forEach(tag => {
-        (tagDescriptorMap[tag] || []).forEach(id => {
-            if (id) ids.add(id);
-        });
-    });
-    return ids;
-}
-
 // NOTE: The escape functions below use double-escaped patterns (e.g., /\\\\\\\\/g instead of /\\\\/g)
 // because this code is embedded in a JavaScript template literal within the HTML generator.
 // The first level of escaping is consumed when the template literal is evaluated,
@@ -957,7 +947,7 @@ function escapeHtmlAttr(s) {
     return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-function generateDotFromAlps(alpsData, labelMode, filterIds = null) {
+function generateDotFromAlps(alpsData, labelMode, selectedTags = null) {
     const descriptors = alpsData.alps?.descriptor || [];
 
     // Get all transition targets (rt values) - these are the actual states
@@ -973,11 +963,6 @@ function generateDotFromAlps(alpsData, labelMode, filterIds = null) {
             targetState: trans.rt.replace('#', ''),
             sourceStates: findSourceStatesForTransition(trans.id, descriptors)
         }));
-    const diagramNodeIds = new Set(rtTargets);
-    transitionEntries.forEach(entry => {
-        entry.sourceStates.forEach(sourceState => diagramNodeIds.add(sourceState));
-    });
-    const diagramNodes = descriptors.filter(d => d.id && diagramNodeIds.has(d.id));
 
     const getLabel = (descriptor) => {
         if (labelMode === 'title') {
@@ -989,31 +974,56 @@ function generateDotFromAlps(alpsData, labelMode, filterIds = null) {
     let visibleStates = states;
     let visibleTransitionEntries = transitionEntries;
 
-    if (filterIds && filterIds.size > 0) {
-        const visibleNodeIds = new Set();
-        diagramNodes.forEach(node => {
-            if (node.id && filterIds.has(node.id)) {
-                visibleNodeIds.add(node.id);
-            }
+    // Same rule as collectVisibleDiagram in packages/app-state-diagram/src/generator/diagram-filter.ts
+    if (selectedTags && selectedTags.length > 0) {
+        const selected = new Set(selectedTags.filter(Boolean));
+        const tagsById = new Map();
+        descriptors.forEach(d => {
+            if (d.id) tagsById.set(d.id, (d.tag || '').split(/\\s+/).filter(tag => selected.has(tag)));
         });
+        const tagsOf = id => tagsById.get(id) || [];
+        const transitionIds = new Set(transitionEntries.map(entry => entry.trans.id));
+        const isState = id => tagsById.has(id) && !transitionIds.has(id);
+
+        const shown = new Set();
         transitionEntries.forEach(entry => {
-            if (filterIds.has(entry.trans.id)) {
-                visibleNodeIds.add(entry.targetState);
-                entry.sourceStates.forEach(sourceState => visibleNodeIds.add(sourceState));
+            [entry.targetState, ...entry.sourceStates].forEach(id => {
+                if (isState(id) && tagsOf(id).length > 0) shown.add(id);
+            });
+        });
+
+        const drawable = transitionEntries
+            .filter(entry => isState(entry.targetState))
+            .map(entry => ({ ...entry, sourceStates: entry.sourceStates.filter(isState) }));
+        const transitionTags = new Set(drawable.flatMap(entry => tagsOf(entry.trans.id)));
+        const hasStateOnlyTag = id => tagsOf(id).some(tag => !transitionTags.has(tag));
+
+        visibleTransitionEntries = [];
+        drawable.forEach(entry => {
+            const sources = entry.sourceStates;
+            const from = new Set();
+            const ownTags = tagsOf(entry.trans.id);
+            if (ownTags.length > 0) {
+                shown.add(entry.targetState);
+                sources.filter(source => tagsOf(source).length > 0).forEach(source => from.add(source));
+                ownTags.forEach(tag => {
+                    if (!sources.some(source => tagsOf(source).includes(tag))) {
+                        sources.forEach(source => from.add(source));
+                    }
+                });
+            }
+            if (hasStateOnlyTag(entry.targetState)) {
+                sources.filter(hasStateOnlyTag).forEach(source => from.add(source));
+            }
+            if (from.size > 0) {
+                from.forEach(source => shown.add(source));
+                shown.add(entry.targetState);
+                visibleTransitionEntries.push({ ...entry, sourceStates: Array.from(from) });
             }
         });
 
-        visibleStates = diagramNodes.filter(node => node.id && visibleNodeIds.has(node.id));
-        visibleTransitionEntries = transitionEntries
-            .map(entry => ({
-                ...entry,
-                sourceStates: entry.sourceStates.filter(sourceState =>
-                    visibleNodeIds.has(sourceState) && visibleNodeIds.has(entry.targetState)
-                )
-            }))
-            .filter(entry => entry.sourceStates.length > 0);
-
-        if (visibleStates.length === 0 && visibleTransitionEntries.length === 0) {
+        visibleStates = descriptors.filter(d => d.id && shown.has(d.id));
+        if (visibleStates.length === 0) {
             return '';
         }
     }
@@ -1122,7 +1132,7 @@ async function regenerateSvg(labelMode) {
     svgGraph.innerHTML = '<p>Regenerating diagram...</p>';
 
     try {
-        const dotContent = generateDotFromAlps(alpsData, labelMode, isTagOnlyMode() ? getSelectedDescriptorIds() : null);
+        const dotContent = generateDotFromAlps(alpsData, labelMode, isTagOnlyMode() ? getSelectedTags() : null);
         if (!dotContent) {
             svgGraph.innerHTML = '<p class="empty-diagram-message">No diagram nodes match the selected tags.</p>';
             return;

@@ -5,7 +5,7 @@
  */
 
 import type { AlpsDocument, AlpsDescriptor } from '../parser/alps-parser';
-import { extractGraph, computeVisibleNodeIds } from '../graph/graph';
+import { filterGraphByTags } from '../graph/graph';
 
 const EMOJI = {
   semantic: '⬜',
@@ -17,7 +17,7 @@ const EMOJI = {
 /**
  * Generate Mermaid classDiagram content from ALPS data
  */
-export function generateMermaid(alpsData: AlpsDocument, filterIds?: Set<string> | null): string {
+export function generateMermaid(alpsData: AlpsDocument, tags?: string[] | null): string {
   const descriptors = alpsData.alps?.descriptor || [];
 
   // Get all transition targets (rt values) - these are the actual states
@@ -32,15 +32,14 @@ export function generateMermaid(alpsData: AlpsDocument, filterIds?: Set<string> 
     states = descriptors.filter(d => d.id && (!d.type || d.type === 'semantic'));
   }
 
-  // Tag filter: induced subgraph over tagged nodes and tagged transitions' endpoints
-  let visible: Set<string> | null = null;
-  if (filterIds && filterIds.size > 0) {
-    visible = computeVisibleNodeIds(extractGraph(alpsData), filterIds);
-    const visibleIds = visible;
-    states = descriptors.filter(d => d.id && visibleIds.has(d.id));
-    if (states.length === 0) {
+  let shownSources: Map<string, string[]> | null = null;
+  if (tags && tags.length > 0) {
+    const shown = filterGraphByTags(alpsData, tags);
+    if (shown.states.length === 0) {
       return '';
     }
+    states = shown.states;
+    shownSources = new Map(shown.transitions.map(trans => [trans.id, trans.from]));
   }
 
   // Build a map of descriptor id to descriptor for quick lookup
@@ -62,15 +61,14 @@ export function generateMermaid(alpsData: AlpsDocument, filterIds?: Set<string> 
 
     // Get child descriptors and sort by type: semantic, safe, unsafe, idempotent
     let children = getChildDescriptors(state, descriptorMap);
-    if (visible) {
-      // Keep semantic members (the state's shape); drop transitions leading outside the slice
-      const visibleIds = visible;
+    if (shownSources) {
+      // Keep semantic members (the state's shape) and the transitions drawn from this state
+      const sources = shownSources;
       children = children.filter(child => {
         if (!child.type || child.type === 'semantic') {
           return true;
         }
-        const target = descriptorMap.get(child.id)?.rt?.replace('#', '');
-        return target !== undefined && visibleIds.has(target);
+        return sources.get(child.id)?.includes(state.id!) ?? false;
       });
     }
     const sorted = sortByType(children);
@@ -90,14 +88,7 @@ export function generateMermaid(alpsData: AlpsDocument, filterIds?: Set<string> 
     if (!trans.id || !trans.rt) continue;
 
     const targetState = trans.rt.replace('#', '');
-    if (visible && !visible.has(targetState)) {
-      continue;
-    }
-    let sourceStates = findSourceStatesForTransition(trans.id, descriptors);
-    if (visible) {
-      const visibleIds = visible;
-      sourceStates = sourceStates.filter(source => visibleIds.has(source));
-    }
+    const sourceStates = shownSources ? shownSources.get(trans.id) || [] : findSourceStatesForTransition(trans.id, descriptors);
     const emoji = getEmoji(trans.type);
 
     for (const sourceState of sourceStates) {

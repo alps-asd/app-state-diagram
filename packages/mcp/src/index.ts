@@ -103,7 +103,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             },
             tag: {
               type: "string",
-              description: "Filter the diagram to descriptors with these tags (space- or comma-separated). Shows the induced subgraph: tagged nodes plus endpoints of tagged transitions.",
+              description: "Draw only the states and transitions with these tags (space- or comma-separated). A transition is drawn from its tagged sources; tags no transition carries draw the transitions between the states that carry any of them.",
             },
             output: {
               type: "string",
@@ -128,7 +128,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             },
             tag: {
               type: "string",
-              description: "Filter the diagram to descriptors with these tags (space- or comma-separated). Shows the induced subgraph: tagged nodes plus endpoints of tagged transitions.",
+              description: "Draw only the states and transitions with these tags (space- or comma-separated). A transition is drawn from its tagged sources; tags no transition carries draw the transitions between the states that carry any of them.",
             },
           },
         },
@@ -779,19 +779,15 @@ function descriptorsToMarkdownTable(
 function resolveTagFilter(
   document: AlpsDocument,
   tagParam: string | undefined
-): { filterIds: Set<string> | null; error?: string } {
-  if (!tagParam) {
-    return { filterIds: null };
-  }
-  const tags = tagParam.split(/[\s,]+/).filter(Boolean);
+): { tags: string[] | null; error?: string } {
+  const tags = (tagParam ?? "").split(/[\s,]+/).filter(Boolean);
   if (tags.length === 0) {
-    return { filterIds: null };
+    return { tags: null };
   }
-  const filterIds = getDescriptorIdsByTags(document, tags);
-  if (filterIds.size === 0) {
-    return { filterIds, error: `No descriptors match tag(s): ${tags.join(", ")}` };
+  if (getDescriptorIdsByTags(document, tags).size === 0) {
+    return { tags, error: `No descriptors match tag(s): ${tags.join(", ")}` };
   }
-  return { filterIds };
+  return { tags };
 }
 
 export async function handleAlps2Svg(args: Record<string, unknown> | undefined) {
@@ -821,11 +817,11 @@ export async function handleAlps2Svg(args: Record<string, unknown> | undefined) 
   try {
     const parsed = parseAlpsAuto(alpsContent);
     const document = baseDir ? await new FileResolver(baseDir).resolve(parsed) : parsed;
-    const { filterIds, error } = resolveTagFilter(document, args?.tag as string | undefined);
+    const { tags, error } = resolveTagFilter(document, args?.tag as string | undefined);
     if (error) {
       return { content: [{ type: "text", text: error }], isError: true };
     }
-    const dot = generateDot(document, "id", filterIds);
+    const dot = generateDot(document, "id", tags);
     if (!dot) {
       return { content: [{ type: "text", text: "No diagram nodes match the selected tags." }] };
     }
@@ -882,11 +878,11 @@ export async function handleAlps2Mermaid(args: Record<string, unknown> | undefin
   try {
     const parsed = parseAlpsAuto(alpsContent);
     const document = baseDir ? await new FileResolver(baseDir).resolve(parsed) : parsed;
-    const { filterIds, error } = resolveTagFilter(document, args?.tag as string | undefined);
+    const { tags, error } = resolveTagFilter(document, args?.tag as string | undefined);
     if (error) {
       return { content: [{ type: "text", text: error }], isError: true };
     }
-    const mermaid = generateMermaid(document, filterIds);
+    const mermaid = generateMermaid(document, tags);
     if (!mermaid) {
       return { content: [{ type: "text", text: "No diagram nodes match the selected tags." }] };
     }

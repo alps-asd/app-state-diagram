@@ -6,7 +6,7 @@
  */
 
 import type { AlpsDocument, AlpsDescriptor } from '../parser/alps-parser';
-import { extractGraph, computeVisibleNodeIds } from '../graph/graph';
+import { filterGraphByTags } from '../graph/graph';
 
 export type LabelMode = 'id' | 'title';
 
@@ -59,7 +59,7 @@ function escapeHtmlAttr(value: string): string {
 /**
  * Generate DOT content from ALPS data
  */
-export function generateDot(alpsData: AlpsDocument, labelMode: LabelMode = 'id', filterIds?: Set<string> | null): string {
+export function generateDot(alpsData: AlpsDocument, labelMode: LabelMode = 'id', tags?: string[] | null): string {
   const descriptors = alpsData.alps?.descriptor || [];
 
   // Get all transition targets (rt values) - these are the actual states
@@ -75,15 +75,14 @@ export function generateDot(alpsData: AlpsDocument, labelMode: LabelMode = 'id',
     states = descriptors.filter(d => d.id && (!d.type || d.type === 'semantic'));
   }
 
-  // Tag filter: induced subgraph over tagged nodes and tagged transitions' endpoints
-  let visible: Set<string> | null = null;
-  if (filterIds && filterIds.size > 0) {
-    visible = computeVisibleNodeIds(extractGraph(alpsData), filterIds);
-    const visibleIds = visible;
-    states = descriptors.filter(d => d.id && visibleIds.has(d.id));
-    if (states.length === 0) {
+  let shownSources: Map<string, string[]> | null = null;
+  if (tags && tags.length > 0) {
+    const shown = filterGraphByTags(alpsData, tags);
+    if (shown.states.length === 0) {
       return '';
     }
+    states = shown.states;
+    shownSources = new Map(shown.transitions.map(trans => [trans.id, trans.from]));
   }
 
   const getLabel = (descriptor: AlpsDescriptor): string => {
@@ -118,14 +117,7 @@ export function generateDot(alpsData: AlpsDocument, labelMode: LabelMode = 'id',
   for (const trans of transitions) {
     if (trans.id) {
       const targetState = trans.rt!.replace('#', '');
-      if (visible && !visible.has(targetState)) {
-        continue;
-      }
-      let sourceStates = findSourceStatesForTransition(trans.id, descriptors);
-      if (visible) {
-        const visibleIds = visible;
-        sourceStates = sourceStates.filter(source => visibleIds.has(source));
-      }
+      const sourceStates = shownSources ? shownSources.get(trans.id) || [] : findSourceStatesForTransition(trans.id, descriptors);
       const color = getTransitionColor(trans.type);
       const transLabel = getLabel(trans);
       for (const sourceState of sourceStates) {
