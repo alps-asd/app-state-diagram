@@ -99,7 +99,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             },
             alps_path: {
               type: "string",
-              description: "Path to ALPS profile file (alternative to alps_content)",
+              description: "Path to ALPS profile file (alternative to alps_content). External references resolve relative to this file",
             },
             tag: {
               type: "string",
@@ -124,7 +124,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             },
             alps_path: {
               type: "string",
-              description: "Path to ALPS profile file (alternative to alps_content)",
+              description: "Path to ALPS profile file (alternative to alps_content). External references resolve relative to this file",
             },
             tag: {
               type: "string",
@@ -797,10 +797,12 @@ function resolveTagFilter(
 export async function handleAlps2Svg(args: Record<string, unknown> | undefined) {
   let alpsContent = args?.alps_content as string | undefined;
   const alpsPath = args?.alps_path as string | undefined;
+  let baseDir: string | undefined;
 
   if (alpsPath && !alpsContent) {
     try {
       alpsContent = fs.readFileSync(alpsPath, "utf-8");
+      baseDir = path.dirname(path.resolve(alpsPath));
     } catch {
       return {
         content: [{ type: "text", text: `Error: Cannot read file: ${alpsPath}` }],
@@ -817,7 +819,8 @@ export async function handleAlps2Svg(args: Record<string, unknown> | undefined) 
   }
 
   try {
-    const document = parseAlpsAuto(alpsContent);
+    const parsed = parseAlpsAuto(alpsContent);
+    const document = baseDir ? await new FileResolver(baseDir).resolve(parsed) : parsed;
     const { filterIds, error } = resolveTagFilter(document, args?.tag as string | undefined);
     if (error) {
       return { content: [{ type: "text", text: error }], isError: true };
@@ -855,10 +858,12 @@ export async function handleAlps2Svg(args: Record<string, unknown> | undefined) 
 export async function handleAlps2Mermaid(args: Record<string, unknown> | undefined) {
   let alpsContent = args?.alps_content as string | undefined;
   const alpsPath = args?.alps_path as string | undefined;
+  let baseDir: string | undefined;
 
   if (alpsPath && !alpsContent) {
     try {
       alpsContent = fs.readFileSync(alpsPath, "utf-8");
+      baseDir = path.dirname(path.resolve(alpsPath));
     } catch {
       return {
         content: [{ type: "text", text: `Error: Cannot read file: ${alpsPath}` }],
@@ -875,7 +880,8 @@ export async function handleAlps2Mermaid(args: Record<string, unknown> | undefin
   }
 
   try {
-    const document = parseAlpsAuto(alpsContent);
+    const parsed = parseAlpsAuto(alpsContent);
+    const document = baseDir ? await new FileResolver(baseDir).resolve(parsed) : parsed;
     const { filterIds, error } = resolveTagFilter(document, args?.tag as string | undefined);
     if (error) {
       return { content: [{ type: "text", text: error }], isError: true };

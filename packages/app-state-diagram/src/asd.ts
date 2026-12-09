@@ -12,6 +12,7 @@ import { parseAlpsAuto } from './parser/alps-parser';
 import { generateDot } from './generator/dot-generator';
 import { generateMermaid } from './generator/mermaid-generator';
 import { dotToSvg, dotToSvgHighQuality } from './generator/svg-generator';
+import { getDescriptorIdsByTags } from './graph';
 import { generateHtml } from './generator/html-generator';
 import { loadFlowDocs } from './generator/flow-vocabulary';
 import { FileResolver } from './resolver/file-resolver';
@@ -49,6 +50,11 @@ program
   .option('-f, --format <format>', 'Output format (html|svg|dot|mermaid)')
   .option('-o, --output <file>', 'Output file (default: <input>.html)')
   .option('--label <mode>', 'Label mode: id or title')
+  .option(
+    '--tag <tags>',
+    'Only the parts tagged with any of these (comma or space separated, repeatable; svg|dot|mermaid)',
+    (value: string, previous?: string) => (previous ? `${previous},${value}` : value)
+  )
   .option('--theme <name>', '3D browse-mode theme: botanical (default) or cosmos')
   .option('--3d', 'Accepted for compatibility; has no effect (3D is embedded by default)')
   .option('--no-3d', 'Leave 3D browse mode out of the HTML (it loads libraries from a CDN when opened)')
@@ -67,6 +73,7 @@ Options:
   -o, --output <file>     Output file (default: <input>.html)
   --port <port>           CDP port for watch mode (default: 9222)
   --label <mode>          Label mode: id or title
+  --tag <tags>            Only the parts tagged with any of these (svg|dot|mermaid)
   --no-3d                 Leave 3D browse mode out of the HTML
   --validate              Validate ALPS profile
   -v, --version           Show version information
@@ -128,6 +135,12 @@ Options:
         return;
       }
 
+      const tags: string[] = (options.tag ?? '').split(/[\s,]+/).filter(Boolean);
+      if (tags.length > 0 && (options.watch || !['svg', 'dot', 'mermaid'].includes(options.format))) {
+        console.error('--tag works with -f svg, dot or mermaid, and not with --watch');
+        process.exit(1);
+      }
+
       // Watch mode
       if (options.watch) {
         await startWatch(inputFile, {
@@ -156,15 +169,30 @@ Options:
       const resolver = new FileResolver(basePath);
       document = await resolver.resolve(document);
 
+      let filterIds: Set<string> | undefined;
+      if (tags.length > 0) {
+        filterIds = getDescriptorIdsByTags(document, tags);
+        if (filterIds.size === 0) {
+          console.error(`No descriptors match tag(s): ${tags.join(', ')}`);
+          process.exit(1);
+        }
+      }
+
       // Generate DOT
       const labelMode = options.label === 'title' ? 'title' : 'id';
-      const dotContent = generateDot(document, labelMode);
+      const dotContent = generateDot(document, labelMode, filterIds);
+
+      const mermaidContent = format === 'mermaid' ? generateMermaid(document, filterIds) : '';
+      if (filterIds && !(format === 'mermaid' ? mermaidContent : dotContent)) {
+        console.error('No diagram nodes match the selected tags.');
+        process.exit(1);
+      }
 
       let output: string;
       let outputExt: string;
 
       if (format === 'mermaid') {
-        output = generateMermaid(document);
+        output = mermaidContent;
         outputExt = '.mmd';
       } else if (format === 'dot') {
         output = dotContent;

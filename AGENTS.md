@@ -58,6 +58,7 @@ asd profile.json                    # Generate HTML
 asd profile.json -f svg             # Generate SVG
 asd profile.json -f mermaid         # Generate Mermaid classDiagram
 asd profile.json -f dot             # Generate DOT
+asd profile.json -f svg --tag flow-purchase -o flow-purchase.svg  # Only the tagged part
 asd profile.json --validate         # Validate only
 asd -w profile.json                 # Watch mode with Chrome live reload
 asd merge <base.json> <partial.json> # Merge ALPS documents
