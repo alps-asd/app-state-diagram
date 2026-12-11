@@ -14,7 +14,7 @@ import {
 import * as fs from "fs";
 import * as path from "path";
 import * as zlib from "zlib";
-import { fileURLToPath } from "url";
+import { fileURLToPath, pathToFileURL } from "url";
 import { exec } from "child_process";
 import { promisify } from "util";
 
@@ -35,8 +35,7 @@ import { addDescriptor, setDescriptorTags, renameDescriptor } from "./descriptor
 import { setDescriptorDoc, resolveDoc, resolveSafeLocalPath, INLINE_DOC_MAX_LENGTH } from "./doc-store.js";
 import { loadTagVocabulary } from "./tag-vocabulary.js";
 
-// Crawler package is optional (not yet published)
-// import { AlpsCrawler } from "@alps-asd/crawler";
+// Crawler package is loaded dynamically on demand in handleCrawlAndExtract()
 
 // moduleDir is only needed at runtime for reading SKILL.md
 // In tests, we'll use the embedded guide fallback
@@ -157,7 +156,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "crawl_and_extract_alps",
-        description: "Crawl website and extract ALPS profile using efficient pattern-based analysis",
+        description: "Crawl website and extract site skeletons + baseline ALPS profile using pattern-based BFS analysis",
         inputSchema: {
           type: "object" as const,
           properties: {
@@ -167,11 +166,15 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             },
             max_depth: {
               type: "number",
-              description: "Maximum crawl depth (default: 3)",
+              description: "Maximum BFS crawl depth from start URL (default: 3)",
+            },
+            max_pages: {
+              type: "number",
+              description: "Maximum number of unique pages to fetch (default: 20)",
             },
             exclude_patterns: {
               type: "array",
-              description: "URL patterns to exclude (regex strings)",
+              description: "URL patterns to exclude (glob strings like '/admin/*' or regex strings)",
               items: {
                 type: "string",
               },
@@ -945,9 +948,85 @@ export function getEmbeddedGuide(): string {
 - Always validate after generation`;
 }
 
-export async function handleCrawlAndExtract(args: Record<string, unknown> | undefined) {
+export interface CrawlerModuleLike {
+  AlpsCrawler: new () => {
+    crawl(options: {
+      startUrl: string;
+      maxDepth?: number;
+      maxPages?: number;
+      excludePatterns?: string[];
+      fetchHtml?: (url: string) => Promise<string>;
+    }): Promise<{
+      alps: unknown;
+      stats: {
+        totalUrls: number;
+        uniquePatterns: number;
+        aiCallsMade: number;
+        tokensEstimated: number;
+        failedCount: number;
+      };
+      visitedUrls: string[];
+      frontierQueue: string[];
+      failedUrls: Array<{ url: string; stage: string; error: string }>;
+      discovery: {
+        pages: Array<{
+          url: string;
+          urlPattern: string;
+          depth: number;
+          skeleton: {
+            title?: string;
+            forms: unknown[];
+            links: unknown[];
+          };
+        }>;
+        edges: Array<{
+          fromPattern: string;
+          toPattern: string;
+          type: string;
+          linkText?: string;
+        }>;
+      };
+    }>;
+  };
+}
+
+/* istanbul ignore next -- dynamic ESM loader for optional private workspace package */
+async function defaultLoadCrawler(): Promise<CrawlerModuleLike> {
+  const dynamicImport = new Function("specifier", "return import(specifier)") as (
+    specifier: string
+  ) => Promise<CrawlerModuleLike>;
+
+  try {
+    return await dynamicImport("@alps-asd/crawler");
+  } catch {
+    const candidates = [
+      moduleDir ? path.resolve(moduleDir, "../../crawler/dist/index.js") : "",
+      process.argv[1] ? path.resolve(path.dirname(process.argv[1]), "../../crawler/dist/index.js") : "",
+      path.resolve(process.cwd(), "packages/crawler/dist/index.js"),
+      path.resolve(process.cwd(), "../crawler/dist/index.js"),
+    ].filter(Boolean);
+
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        return await dynamicImport(pathToFileURL(candidate).href);
+      }
+    }
+    throw new Error(
+      "@alps-asd/crawler is not installed. Build packages/crawler (`pnpm --filter @alps-asd/crawler build`) in the monorepo to enable crawl_and_extract_alps."
+    );
+  }
+}
+
+export async function handleCrawlAndExtract(
+  args: Record<string, unknown> | undefined,
+  deps?: {
+    fetchHtml?: (url: string) => Promise<string>;
+    loadCrawler?: () => Promise<CrawlerModuleLike>;
+  }
+) {
   const url = args?.url as string | undefined;
   const maxDepth = (args?.max_depth as number | undefined) ?? 3;
+  const maxPages = (args?.max_pages as number | undefined) ?? 20;
   const excludePatterns = (args?.exclude_patterns as string[] | undefined) ?? [];
 
   if (!url) {
@@ -957,40 +1036,65 @@ export async function handleCrawlAndExtract(args: Record<string, unknown> | unde
     };
   }
 
+  let parsedUrl: URL;
   try {
-    // Note: This is a simplified implementation
-    // Full AI-powered extraction requires integration with Claude API
-    // For now, we return an error message explaining the limitation
-
+    parsedUrl = new URL(url);
+  } catch {
     return {
-      content: [{
-        type: "text",
-        text: `❌ crawl_and_extract_alps is not yet fully implemented in MCP server.
-
-**Reason**: This tool requires AI calls to analyze DOM structure and generate ALPS descriptors, which cannot be done directly within the MCP server context.
-
-**Workaround**: Use the ALPS skill instead, which can leverage AI capabilities:
-1. Activate the ALPS skill
-2. Request: "Crawl ${url} and generate ALPS profile"
-3. The skill will use the crawler library with AI integration
-
-**Alternative**: Use the CLI tool directly once implemented:
-\`\`\`bash
-asd crawl ${url} --output profile.json --max-depth ${maxDepth}
-\`\`\`
-
-**Implementation status**:
-✅ URL pattern classifier
-✅ DOM skeleton extractor
-✅ ALPS descriptor generator (AI prompt)
-⏳ MCP integration (requires AI call capability)
-⏳ CLI command
-⏳ ALPS skill integration`
-      }],
+      content: [{ type: "text", text: `Error: Invalid URL: ${url}` }],
       isError: true,
     };
+  }
+
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+    return {
+      content: [{ type: "text", text: `Error: Unsupported URL protocol: ${parsedUrl.protocol}` }],
+      isError: true,
+    };
+  }
+
+  try {
+    const loadCrawler = deps?.loadCrawler ?? defaultLoadCrawler;
+    const { AlpsCrawler } = await loadCrawler();
+    const crawler = new AlpsCrawler();
+    const result = await crawler.crawl({
+      startUrl: url,
+      maxDepth,
+      maxPages,
+      excludePatterns,
+      fetchHtml: deps?.fetchHtml,
+    });
+
+    const patternSummary = result.discovery.pages
+      .map(
+        p =>
+          `- \`${p.urlPattern}\` (depth ${p.depth}, title: ${p.skeleton.title ?? "untitled"}, forms: ${p.skeleton.forms.length}, links: ${p.skeleton.links.length})`
+      )
+      .join("\n");
+
+    const output = `✅ Crawled ${url}
+
+## Summary
+- URLs visited: ${result.stats.totalUrls}
+- Unique page patterns: ${result.stats.uniquePatterns}
+- Failed URLs: ${result.stats.failedCount}
+- Remaining frontier URLs: ${result.frontierQueue.length}
+
+## Discovered Page Patterns
+${patternSummary || "- (none)"}
+
+## Baseline ALPS Profile (JSON)
+You can refine descriptor names, tags, and doc descriptions from the discovered structure, then validate with \`validate_alps\`.
+
+\`\`\`json
+${JSON.stringify(result.alps, null, 2)}
+\`\`\``;
+
+    return {
+      content: [{ type: "text", text: output }],
+      isError: false,
+    };
   } catch (error) {
-    /* istanbul ignore next */
     return {
       content: [{ type: "text", text: `Error: ${error instanceof Error ? error.message : error}` }],
       isError: true,

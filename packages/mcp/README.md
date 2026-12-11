@@ -121,6 +121,21 @@ Create a shareable ALPS Editor URL from a local profile file.
 
 URLs longer than 32,000 characters include a note that browsers can open them, but Slack and similar tools may break them.
 
+### crawl_and_extract_alps
+
+Crawl a website via pattern-based BFS analysis and return discovered page patterns together with a valid baseline ALPS JSON profile ready for AI refinement and `validate_alps`.
+
+**Parameters:**
+- `url` (required): Starting `http://` or `https://` URL to crawl
+- `max_depth` (optional): Maximum BFS depth from the start URL (default: `3`)
+- `max_pages` (optional): Maximum number of unique pages to fetch (default: `20`)
+- `exclude_patterns` (optional): URL patterns to exclude (glob strings such as `"/admin/*"` or regex strings)
+
+**Example prompt:**
+> "Crawl https://example.com up to depth 2 excluding /admin/* and generate an ALPS profile"
+
+> Note: Requires `@alps-asd/crawler` to be built in the monorepo (`pnpm --filter @alps-asd/crawler build`).
+
 ### alps_overview
 
 Summarize an ALPS profile: title, application states, transitions (with from/to states), and tags. Use this first to understand the application state model.
