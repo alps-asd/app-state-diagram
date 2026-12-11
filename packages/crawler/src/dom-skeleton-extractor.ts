@@ -1,18 +1,17 @@
 /**
  * DOM Skeleton Extractor
  *
- * Extracts structural information from HTML while removing text content.
- * Strategy 2: Extract only HTML structure (tags, classes, IDs, forms, links).
- *
- * This minimizes token usage when passing to AI for ALPS generation.
- *
- * Extracted information:
- * - HTML tag hierarchy
- * - Class names and IDs
- * - Form input names and types
- * - Link destinations (href patterns)
- * - Button types and actions
+ * Extracts structural and semantic information from HTML while discarding prose/noise.
+ * Produces compact skeletons suitable for both AI prompts and deterministic ALPS synthesis.
  */
+
+import {
+  HtmlElementNode,
+  findElements,
+  getTextContent,
+  parseHtml,
+} from './html-parser.js';
+import { UrlPatternClassifier, normalizeCrawlUrl } from './url-pattern-classifier.js';
 
 export interface DomElement {
   /** HTML tag name */
@@ -21,164 +20,416 @@ export interface DomElement {
   classes?: string[];
   /** Element ID */
   id?: string;
-  /** Attributes (filtered) */
+  /** Filtered attributes (e.g. role) */
   attrs?: Record<string, string>;
   /** Child elements */
   children?: DomElement[];
 }
 
+export interface FormInputInfo {
+  name: string;
+  type: string;
+  required?: boolean;
+  label?: string;
+  placeholder?: string;
+  options?: string[];
+}
+
 export interface FormInfo {
-  /** Form ID or name */
+  /** Form ID or name (from the <form> element itself) */
   id?: string;
-  /** Form action URL pattern */
+  /** Resolved form action URL */
   action?: string;
-  /** HTTP method */
+  /** Effective HTTP method (respects _method hidden input or data-method) */
   method?: string;
+  /** Submit button label text */
+  submitText?: string;
+  /** Nearest heading inside the form */
+  heading?: string;
   /** Input fields */
-  inputs: Array<{
-    name: string;
-    type: string;
-    required?: boolean;
-  }>;
+  inputs: FormInputInfo[];
 }
 
 export interface LinkInfo {
-  /** Link text type (navigation, action, etc.) */
+  /** Link category */
   type: 'navigation' | 'action' | 'external';
-  /** Link destination (URL pattern) */
+  /** Concrete normalized URL (for crawling / fetching) */
+  url: string;
+  /** URL path or pattern representation (for AI consumption) */
   href: string;
+  /** Anchor text, aria-label, or title */
+  text?: string;
+  /** Link rel attribute */
+  rel?: string;
   /** Inferred semantic meaning from context */
   semantic?: string;
 }
 
+export interface HeadingInfo {
+  level: number;
+  text: string;
+}
+
+export interface ButtonInfo {
+  text: string;
+  type?: string;
+  action?: string;
+}
+
+export interface StructuredDataInfo {
+  type: string;
+  properties: string[];
+}
+
 export interface DomSkeleton {
+  /** Normalized page URL */
+  url?: string;
+  /** Canonical URL if declared */
+  canonicalUrl?: string;
   /** Page title */
   title?: string;
   /** Meta description */
   description?: string;
-  /** Main content structure */
+  /** Main headings (h1-h3) */
+  headings?: HeadingInfo[];
+  /** Schema.org types and properties extracted from JSON-LD */
+  structuredData?: StructuredDataInfo[];
+  /** Simplified structural DOM tree */
   structure: DomElement;
   /** Forms found on page */
   forms: FormInfo[];
-  /** Links found on page (grouped by pattern) */
+  /** Links found on page */
   links: LinkInfo[];
-  /** Semantic landmarks (nav, main, aside, footer) */
+  /** Standalone action buttons outside forms */
+  buttons?: ButtonInfo[];
+  /** Semantic landmarks (nav, main, aside, footer, header, etc.) */
   landmarks: Record<string, DomElement>;
 }
 
+const SKIP_PROTOCOLS = ['#', 'javascript:', 'mailto:', 'tel:', 'data:', 'blob:'];
+const LANDMARK_TAGS = new Set(['header', 'nav', 'main', 'aside', 'footer']);
+const ARIA_LANDMARK_ROLES: Record<string, string> = {
+  banner: 'header',
+  navigation: 'nav',
+  main: 'main',
+  complementary: 'aside',
+  contentinfo: 'footer',
+  search: 'search',
+};
+const STRUCTURE_TAGS = new Set([
+  'header', 'nav', 'main', 'aside', 'footer', 'section', 'article', 'form', 'table',
+]);
+const NON_DATA_INPUT_TYPES = new Set(['submit', 'button', 'reset', 'image']);
+const ACTION_HREF_RE = /\/(delete|remove|destroy|logout|signout|sign-out|add|create|cancel|approve|reject|subscribe|unsubscribe)(\/|$|\?)/i;
+
+function isHiddenElement(el: HtmlElementNode): boolean {
+  if ('hidden' in el.attrs) {
+    return true;
+  }
+  const style = el.attrs.style;
+  if (style && /display\s*:\s*none/i.test(style)) {
+    return true;
+  }
+  return false;
+}
+
+function truncateText(text: string | undefined, maxLen = 120): string | undefined {
+  if (!text) {
+    return undefined;
+  }
+  const trimmed = text.replace(/\s+/g, ' ').trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  return trimmed.length > maxLen ? `${trimmed.slice(0, maxLen - 1)}…` : trimmed;
+}
+
 /**
- * Extract DOM skeleton from HTML string.
- * Uses simple regex-based parsing (no heavy dependencies).
+ * Extract DOM skeleton from HTML string using the lightweight HTML parser.
  */
 export class DomSkeletonExtractor {
   /**
    * Extract skeleton from HTML content.
    */
   extract(html: string, baseUrl: string): DomSkeleton {
-    // Extract metadata
-    const title = this.extractTitle(html);
-    const description = this.extractMetaDescription(html);
+    const doc = parseHtml(html);
+    const normalizedBaseUrl = this.safeNormalizeUrl(baseUrl, baseUrl);
 
-    // Extract forms
-    const forms = this.extractForms(html, baseUrl);
-
-    // Extract links
-    const links = this.extractLinks(html, baseUrl);
-
-    // Extract main structure (simplified)
-    const structure = this.extractStructure(html);
-
-    // Extract semantic landmarks
-    const landmarks = this.extractLandmarks(html);
+    const title = this.extractTitle(doc);
+    const description = this.extractMetaDescription(doc);
+    const canonicalUrl = this.extractCanonicalUrl(doc, normalizedBaseUrl);
+    const headings = this.extractHeadings(doc);
+    const structuredData = this.extractStructuredData(doc);
+    const forms = this.extractForms(doc, normalizedBaseUrl);
+    const links = this.extractLinks(doc, normalizedBaseUrl);
+    const buttons = this.extractStandaloneButtons(doc);
+    const structure = this.extractStructure(doc);
+    const landmarks = this.extractLandmarks(doc);
 
     return {
+      url: normalizedBaseUrl,
+      canonicalUrl,
       title,
       description,
+      headings,
+      structuredData,
       structure,
       forms,
       links,
+      buttons,
       landmarks,
     };
   }
 
-  /**
-   * Extract page title.
-   */
-  private extractTitle(html: string): string | undefined {
-    const match = html.match(/<title[^>]*>([^<]+)<\/title>/i);
-    return match ? match[1].trim() : undefined;
+  private extractTitle(doc: HtmlElementNode): string | undefined {
+    const titleEl = findElements(doc, el => el.tag === 'title')[0];
+    if (titleEl) {
+      const text = truncateText(getTextContent(titleEl), 200);
+      if (text) {
+        return text;
+      }
+    }
+    const ogTitle = findElements(
+      doc,
+      el => el.tag === 'meta' && el.attrs.property?.toLowerCase() === 'og:title' && Boolean(el.attrs.content)
+    )[0];
+    return ogTitle ? truncateText(ogTitle.attrs.content, 200) : undefined;
   }
 
-  /**
-   * Extract meta description.
-   */
-  private extractMetaDescription(html: string): string | undefined {
-    const match = html.match(/<meta[^>]*name=["']description["'][^>]*content=["']([^"']+)["']/i);
-    return match ? match[1].trim() : undefined;
+  private extractMetaDescription(doc: HtmlElementNode): string | undefined {
+    const metas = findElements(doc, el => el.tag === 'meta' && Boolean(el.attrs.content));
+    const desc = metas.find(el => el.attrs.name?.toLowerCase() === 'description');
+    if (desc) {
+      return truncateText(desc.attrs.content, 300);
+    }
+    const ogDesc = metas.find(el => el.attrs.property?.toLowerCase() === 'og:description');
+    return ogDesc ? truncateText(ogDesc.attrs.content, 300) : undefined;
   }
 
-  /**
-   * Extract forms with inputs.
-   */
-  private extractForms(html: string, baseUrl: string): FormInfo[] {
+  private extractCanonicalUrl(doc: HtmlElementNode, baseUrl: string): string | undefined {
+    const linkEl = findElements(
+      doc,
+      el =>
+        el.tag === 'link' &&
+        Boolean(el.attrs.href) &&
+        (el.attrs.rel?.toLowerCase().split(/\s+/).includes('canonical') ?? false)
+    )[0];
+    return linkEl ? this.safeNormalizeUrl(linkEl.attrs.href, baseUrl) : undefined;
+  }
+
+  private extractHeadings(doc: HtmlElementNode): HeadingInfo[] {
+    const headings: HeadingInfo[] = [];
+    const seen = new Set<string>();
+    const els = findElements(doc, el => el.tag === 'h1' || el.tag === 'h2' || el.tag === 'h3');
+
+    for (const el of els) {
+      const text = truncateText(getTextContent(el), 120);
+      if (!text) {
+        continue;
+      }
+      const level = parseInt(el.tag[1], 10);
+      const key = `${level}:${text}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        headings.push({ level, text });
+      }
+      if (headings.length >= 20) {
+        break;
+      }
+    }
+    return headings;
+  }
+
+  private extractStructuredData(doc: HtmlElementNode): StructuredDataInfo[] {
+    const scripts = findElements(
+      doc,
+      el => el.tag === 'script' && el.attrs.type?.toLowerCase().includes('ld+json')
+    );
+    const items: StructuredDataInfo[] = [];
+    const seenTypes = new Map<string, Set<string>>();
+
+    const collectObject = (obj: unknown) => {
+      if (!obj || typeof obj !== 'object') {
+        return;
+      }
+      if (Array.isArray(obj)) {
+        obj.forEach(collectObject);
+        return;
+      }
+      const record = obj as Record<string, unknown>;
+      if (Array.isArray(record['@graph'])) {
+        record['@graph'].forEach(collectObject);
+      }
+      const rawType = record['@type'];
+      const types = Array.isArray(rawType) ? rawType : typeof rawType === 'string' ? [rawType] : [];
+      const props = Object.keys(record).filter(k => !k.startsWith('@'));
+      for (const t of types) {
+        if (typeof t !== 'string' || !t) {
+          continue;
+        }
+        const propSet = seenTypes.get(t) ?? new Set<string>();
+        props.forEach(p => propSet.add(p));
+        seenTypes.set(t, propSet);
+      }
+    };
+
+    for (const script of scripts) {
+      const rawJson = script.children
+        .filter(c => c.type === 'text')
+        .map(c => c.value)
+        .join('')
+        .trim();
+      if (!rawJson) {
+        continue;
+      }
+      try {
+        collectObject(JSON.parse(rawJson));
+      } catch {
+        // Ignore malformed JSON-LD blocks
+      }
+    }
+
+    for (const [type, propSet] of seenTypes.entries()) {
+      items.push({ type, properties: Array.from(propSet) });
+    }
+    return items;
+  }
+
+  private extractForms(doc: HtmlElementNode, baseUrl: string): FormInfo[] {
     const forms: FormInfo[] = [];
-    const formRegex = /<form[^>]*>([\s\S]*?)<\/form>/gi;
-    let formMatch;
+    const formEls = findElements(doc, el => el.tag === 'form');
 
-    while ((formMatch = formRegex.exec(html)) !== null) {
-      const formHtml = formMatch[0];
-      const formContent = formMatch[1];
+    for (const formEl of formEls) {
+      // Read attributes strictly from the <form> element itself
+      const formId = formEl.attrs.id || formEl.attrs.name || undefined;
+      const rawAction = formEl.attrs.action;
+      const action = rawAction !== undefined && rawAction.trim() !== ''
+        ? this.safeNormalizeUrl(rawAction, baseUrl)
+        : baseUrl;
+      let method = (formEl.attrs['data-method'] || formEl.attrs.method || 'GET').toUpperCase();
 
-      // Extract form attributes
-      const idMatch = formHtml.match(/id=["']([^"']+)["']/i);
-      const nameMatch = formHtml.match(/name=["']([^"']+)["']/i);
-      const actionMatch = formHtml.match(/action=["']([^"']+)["']/i);
-      const methodMatch = formHtml.match(/method=["']([^"']+)["']/i);
-
-      // Extract inputs
-      const inputs: FormInfo['inputs'] = [];
-      const inputRegex = /<input[^>]*>/gi;
-      let inputMatch;
-
-      while ((inputMatch = inputRegex.exec(formContent)) !== null) {
-        const inputHtml = inputMatch[0];
-        const nameMatch = inputHtml.match(/name=["']([^"']+)["']/i);
-        const typeMatch = inputHtml.match(/type=["']([^"']+)["']/i);
-        const requiredMatch = inputHtml.match(/required/i);
-
-        if (nameMatch) {
-          inputs.push({
-            name: nameMatch[1],
-            type: typeMatch ? typeMatch[1] : 'text',
-            required: !!requiredMatch,
-          });
+      // Build label lookup map inside the form
+      const labelByFor = new Map<string, string>();
+      const labelEls = findElements(formEl, el => el.tag === 'label');
+      for (const labelEl of labelEls) {
+        const labelText = truncateText(getTextContent(labelEl), 80);
+        if (labelEl.attrs.for && labelText) {
+          labelByFor.set(labelEl.attrs.for, labelText);
         }
       }
 
-      // Also extract select and textarea
-      const selectRegex = /<select[^>]*name=["']([^"']+)["'][^>]*>/gi;
-      let selectMatch;
-      while ((selectMatch = selectRegex.exec(formContent)) !== null) {
-        inputs.push({
-          name: selectMatch[1],
-          type: 'select',
-        });
+      const headingEl = findElements(formEl, el => /^h[1-6]$/.test(el.tag))[0];
+      const heading = headingEl ? truncateText(getTextContent(headingEl), 100) : undefined;
+
+      // Extract submit text from <button> or <input type="submit">
+      let submitText: string | undefined;
+      const buttons = findElements(formEl, el => el.tag === 'button');
+      for (const btn of buttons) {
+        const btnType = (btn.attrs.type || 'submit').toLowerCase();
+        if (btnType === 'submit') {
+          submitText = truncateText(getTextContent(btn) || btn.attrs['aria-label'] || btn.attrs.title, 80);
+          if (submitText) {
+            break;
+          }
+        }
       }
 
-      const textareaRegex = /<textarea[^>]*name=["']([^"']+)["'][^>]*>/gi;
-      let textareaMatch;
-      while ((textareaMatch = textareaRegex.exec(formContent)) !== null) {
-        inputs.push({
-          name: textareaMatch[1],
-          type: 'textarea',
-        });
-      }
+      const inputs: FormInputInfo[] = [];
+      const seenInputNames = new Set<string>();
 
-      if (inputs.length > 0) {
+      const walkFormFields = (node: HtmlElementNode, wrappingLabel?: string) => {
+        for (const child of node.children) {
+          if (child.type !== 'element') {
+            continue;
+          }
+          if (child.tag === 'template' || child.tag === 'noscript') {
+            continue;
+          }
+
+          const currentLabel = child.tag === 'label'
+            ? truncateText(getTextContent(child), 80)
+            : wrappingLabel;
+
+          if (child.tag === 'input') {
+            const inputType = (child.attrs.type || 'text').toLowerCase();
+            if (inputType === 'submit' && !submitText && child.attrs.value) {
+              submitText = truncateText(child.attrs.value, 80);
+              continue;
+            }
+            if (NON_DATA_INPUT_TYPES.has(inputType)) {
+              continue;
+            }
+            const name = child.attrs.name;
+            if (!name) {
+              continue;
+            }
+            // Detect HTTP method override hidden input (Rails / Laravel / Symfony)
+            if (name === '_method' && child.attrs.value) {
+              method = child.attrs.value.toUpperCase();
+              continue;
+            }
+            if (seenInputNames.has(name)) {
+              continue;
+            }
+            seenInputNames.add(name);
+            inputs.push({
+              name,
+              type: inputType,
+              required: 'required' in child.attrs || child.attrs['aria-required'] === 'true',
+              label: (child.attrs.id ? labelByFor.get(child.attrs.id) : undefined) || currentLabel || child.attrs['aria-label'],
+              placeholder: truncateText(child.attrs.placeholder, 80),
+            });
+            continue;
+          }
+
+          if (child.tag === 'select') {
+            const name = child.attrs.name;
+            if (name && !seenInputNames.has(name)) {
+              seenInputNames.add(name);
+              const options = findElements(child, el => el.tag === 'option')
+                .map(opt => (opt.attrs.value ?? getTextContent(opt)).trim())
+                .filter(Boolean)
+                .slice(0, 8);
+              inputs.push({
+                name,
+                type: 'select',
+                required: 'required' in child.attrs || child.attrs['aria-required'] === 'true',
+                label: (child.attrs.id ? labelByFor.get(child.attrs.id) : undefined) || currentLabel || child.attrs['aria-label'],
+                options: options.length > 0 ? options : undefined,
+              });
+            }
+            continue;
+          }
+
+          if (child.tag === 'textarea') {
+            const name = child.attrs.name;
+            if (name && !seenInputNames.has(name)) {
+              seenInputNames.add(name);
+              inputs.push({
+                name,
+                type: 'textarea',
+                required: 'required' in child.attrs || child.attrs['aria-required'] === 'true',
+                label: (child.attrs.id ? labelByFor.get(child.attrs.id) : undefined) || currentLabel || child.attrs['aria-label'],
+                placeholder: truncateText(child.attrs.placeholder, 80),
+              });
+            }
+            continue;
+          }
+
+          walkFormFields(child, currentLabel);
+        }
+      };
+
+      walkFormFields(formEl);
+
+      // Keep forms with inputs OR zero-input action forms (e.g. POST /logout, POST /delete)
+      if (inputs.length > 0 || submitText || rawAction) {
         forms.push({
-          id: idMatch?.[1] || nameMatch?.[1],
-          action: actionMatch ? this.normalizeUrl(actionMatch[1], baseUrl) : undefined,
-          method: methodMatch?.[1]?.toUpperCase() || 'GET',
+          id: formId,
+          action,
+          method,
+          submitText,
+          heading,
           inputs,
         });
       }
@@ -187,125 +438,256 @@ export class DomSkeletonExtractor {
     return forms;
   }
 
-  /**
-   * Extract links with URL patterns.
-   */
-  private extractLinks(html: string, baseUrl: string): LinkInfo[] {
+  private extractLinks(doc: HtmlElementNode, baseUrl: string): LinkInfo[] {
     const links: LinkInfo[] = [];
-    const linkRegex = /<a[^>]*href=["']([^"']+)["'][^>]*>/gi;
-    const seen = new Set<string>();
-    let match;
+    const seenUrls = new Set<string>();
+    const baseUrlObj = new URL(baseUrl);
+    const anchors = findElements(doc, el => el.tag === 'a' && Boolean(el.attrs.href));
 
-    while ((match = linkRegex.exec(html)) !== null) {
-      const href = match[1];
-
-      // Skip anchors, javascript, mailto, tel
-      if (href.startsWith('#') || href.startsWith('javascript:') ||
-          href.startsWith('mailto:') || href.startsWith('tel:')) {
+    for (const anchor of anchors) {
+      const rawHref = anchor.attrs.href.trim();
+      if (!rawHref) {
+        continue;
+      }
+      const lowerHref = rawHref.toLowerCase();
+      if (SKIP_PROTOCOLS.some(prefix => lowerHref.startsWith(prefix))) {
         continue;
       }
 
-      const normalizedUrl = this.normalizeUrl(href, baseUrl);
-      const urlPattern = this.extractUrlPattern(normalizedUrl);
-
-      if (!seen.has(urlPattern)) {
-        seen.add(urlPattern);
-
-        const baseUrlObj = new URL(baseUrl);
-        const linkUrlObj = new URL(normalizedUrl);
-        const isExternal = linkUrlObj.hostname !== baseUrlObj.hostname;
-
-        links.push({
-          type: isExternal ? 'external' : 'navigation',
-          href: urlPattern,
-        });
+      let normalizedUrl: string;
+      let linkUrlObj: URL;
+      try {
+        const resolved = new URL(rawHref, baseUrl);
+        if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') {
+          continue;
+        }
+        normalizedUrl = normalizeCrawlUrl(resolved.href);
+        linkUrlObj = new URL(normalizedUrl);
+      } catch {
+        continue;
       }
+
+      if (seenUrls.has(normalizedUrl)) {
+        continue;
+      }
+      seenUrls.add(normalizedUrl);
+
+      const isExternal = linkUrlObj.hostname !== baseUrlObj.hostname;
+      const text = truncateText(
+        getTextContent(anchor) || anchor.attrs['aria-label'] || anchor.attrs.title,
+        80
+      );
+      const rel = anchor.attrs.rel || undefined;
+      const isAction = !isExternal && (
+        Boolean(anchor.attrs['data-method']) ||
+        anchor.attrs.role === 'button' ||
+        'download' in anchor.attrs ||
+        ACTION_HREF_RE.test(linkUrlObj.pathname)
+      );
+
+      links.push({
+        type: isExternal ? 'external' : isAction ? 'action' : 'navigation',
+        url: normalizedUrl,
+        href: normalizedUrl,
+        text,
+        rel,
+      });
     }
 
     return links;
   }
 
-  /**
-   * Extract simplified structure (just main landmarks).
-   */
-  private extractStructure(html: string): DomElement {
-    // For now, just return a simplified structure
-    // In a full implementation, we'd use a proper HTML parser
+  private extractStandaloneButtons(doc: HtmlElementNode): ButtonInfo[] {
+    const buttons: ButtonInfo[] = [];
+    const seen = new Set<string>();
+
+    const walk = (node: HtmlElementNode, insideForm: boolean) => {
+      for (const child of node.children) {
+        if (child.type !== 'element') {
+          continue;
+        }
+        if (child.tag === 'template' || child.tag === 'noscript' || isHiddenElement(child)) {
+          continue;
+        }
+        if (child.tag === 'form') {
+          continue;
+        }
+        if (!insideForm && child.tag === 'button') {
+          const text = truncateText(
+            getTextContent(child) || child.attrs['aria-label'] || child.attrs.title,
+            80
+          );
+          const action = child.attrs['data-action'] || child.attrs['data-url'] || child.attrs.formaction;
+          if (text) {
+            const key = `${text}|${action || ''}`;
+            if (!seen.has(key)) {
+              seen.add(key);
+              buttons.push({
+                text,
+                type: child.attrs.type || 'button',
+                action,
+              });
+            }
+          }
+          continue;
+        }
+        walk(child, insideForm);
+      }
+    };
+
+    walk(doc, false);
+    return buttons.slice(0, 20);
+  }
+
+  private extractStructure(doc: HtmlElementNode): DomElement {
+    const body = findElements(doc, el => el.tag === 'body')[0] ?? doc;
+
+    const summarize = (node: HtmlElementNode, depth: number): DomElement[] => {
+      if (depth > 4) {
+        return [];
+      }
+      const results: DomElement[] = [];
+      for (const child of node.children) {
+        if (child.type !== 'element') {
+          continue;
+        }
+        if (child.tag === 'script' || child.tag === 'style' || child.tag === 'template' || child.tag === 'noscript') {
+          continue;
+        }
+        const role = child.attrs.role;
+        const isInteresting = STRUCTURE_TAGS.has(child.tag) || (role && role in ARIA_LANDMARK_ROLES);
+        if (isInteresting) {
+          const classes = child.attrs.class
+            ? child.attrs.class.trim().split(/\s+/).filter(Boolean).slice(0, 4)
+            : undefined;
+          const nested = summarize(child, depth + 1);
+          const summary: DomElement = {
+            tag: child.tag,
+            ...(child.attrs.id ? { id: child.attrs.id } : {}),
+            ...(classes && classes.length > 0 ? { classes } : {}),
+            ...(role ? { attrs: { role } } : {}),
+            ...(nested.length > 0 ? { children: nested } : {}),
+          };
+          results.push(summary);
+        } else {
+          results.push(...summarize(child, depth));
+        }
+      }
+      return results;
+    };
+
     return {
-      tag: 'html',
-      children: [
-        { tag: 'head' },
-        { tag: 'body' },
-      ],
+      tag: 'body',
+      children: summarize(body, 0),
     };
   }
 
-  /**
-   * Extract semantic landmarks (nav, main, aside, footer).
-   */
-  private extractLandmarks(html: string): Record<string, DomElement> {
+  private extractLandmarks(doc: HtmlElementNode): Record<string, DomElement> {
     const landmarks: Record<string, DomElement> = {};
-    const landmarkTags = ['nav', 'main', 'aside', 'footer', 'header'];
+    const allEls = findElements(doc, el => {
+      const role = el.attrs.role?.toLowerCase();
+      return LANDMARK_TAGS.has(el.tag) || Boolean(role && role in ARIA_LANDMARK_ROLES);
+    });
 
-    for (const tag of landmarkTags) {
-      const regex = new RegExp(`<${tag}[^>]*>`, 'i');
-      if (regex.test(html)) {
-        landmarks[tag] = { tag };
+    for (const el of allEls) {
+      const role = el.attrs.role?.toLowerCase();
+      const name = LANDMARK_TAGS.has(el.tag) ? el.tag : ARIA_LANDMARK_ROLES[role!];
+      if (!landmarks[name]) {
+        const classes = el.attrs.class
+          ? el.attrs.class.trim().split(/\s+/).filter(Boolean).slice(0, 4)
+          : undefined;
+        landmarks[name] = {
+          tag: el.tag,
+          ...(el.attrs.id ? { id: el.attrs.id } : {}),
+          ...(classes && classes.length > 0 ? { classes } : {}),
+          ...(role ? { attrs: { role } } : {}),
+        };
       }
     }
 
     return landmarks;
   }
 
-  /**
-   * Normalize URL (resolve relative URLs).
-   */
-  private normalizeUrl(url: string, baseUrl: string): string {
+  private safeNormalizeUrl(url: string, baseUrl: string): string {
     try {
-      return new URL(url, baseUrl).href;
+      return normalizeCrawlUrl(new URL(url, baseUrl).href);
     } catch {
       return url;
     }
   }
 
   /**
-   * Extract URL pattern (replace dynamic segments).
+   * Serialize skeleton to a compact JSON string for AI consumption.
+   * Groups same-origin links by URL pattern when a classifier is provided to save tokens.
    */
-  private extractUrlPattern(url: string): string {
-    try {
-      const urlObj = new URL(url);
-      const pathname = urlObj.pathname;
+  serializeForAI(
+    skeleton: DomSkeleton,
+    options: { urlPattern?: string; classifier?: UrlPatternClassifier } = {}
+  ): string {
+    const classifier = options.classifier;
+    const groupedLinks: Array<{ type: string; href: string; text?: string; rel?: string }> = [];
+    const seenLinkKeys = new Set<string>();
 
-      // Replace numeric IDs with {id}
-      let pattern = pathname.replace(/\/\d+/g, '/{id}');
+    for (const link of skeleton.links) {
+      if (link.type === 'external') {
+        continue;
+      }
+      let compactHref = link.href;
+      if (classifier) {
+        try {
+          compactHref = classifier.predict(link.url).pattern.pattern;
+        } catch {
+          compactHref = link.href;
+        }
+      } else {
+        try {
+          const parsed = new URL(link.url);
+          compactHref = parsed.pathname + parsed.search;
+        } catch {
+          compactHref = link.href;
+        }
+      }
 
-      // Replace UUIDs with {uuid}
-      pattern = pattern.replace(/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '/{uuid}');
-
-      return urlObj.origin + pattern;
-    } catch {
-      return url;
+      const key = `${link.type}|${compactHref}`;
+      if (!seenLinkKeys.has(key)) {
+        seenLinkKeys.add(key);
+        groupedLinks.push({
+          type: link.type,
+          href: compactHref,
+          ...(link.text ? { text: link.text } : {}),
+          ...(link.rel ? { rel: link.rel } : {}),
+        });
+      }
     }
-  }
 
-  /**
-   * Serialize skeleton to compact JSON string for AI consumption.
-   */
-  serializeForAI(skeleton: DomSkeleton): string {
-    return JSON.stringify({
+    const payload: Record<string, unknown> = {
+      ...(options.urlPattern ? { urlPattern: options.urlPattern } : {}),
       title: skeleton.title,
-      description: skeleton.description,
+      ...(skeleton.description ? { description: skeleton.description } : {}),
+      ...(skeleton.headings && skeleton.headings.length > 0
+        ? { headings: skeleton.headings.map(h => `h${h.level}: ${h.text}`) }
+        : {}),
+      ...(skeleton.structuredData && skeleton.structuredData.length > 0
+        ? { structuredData: skeleton.structuredData }
+        : {}),
       forms: skeleton.forms.map(f => ({
-        id: f.id,
+        ...(f.id ? { id: f.id } : {}),
+        ...(f.heading ? { heading: f.heading } : {}),
         action: f.action,
         method: f.method,
-        inputs: f.inputs.map(i => `${i.name}:${i.type}${i.required ? '*' : ''}`),
+        ...(f.submitText ? { submitText: f.submitText } : {}),
+        inputs: f.inputs.map(i => {
+          const labelPart = i.label ? ` (${i.label})` : i.placeholder ? ` (${i.placeholder})` : '';
+          return `${i.name}:${i.type}${i.required ? '*' : ''}${labelPart}`;
+        }),
       })),
-      links: skeleton.links.map(l => ({
-        type: l.type,
-        href: l.href,
-      })),
+      links: groupedLinks.slice(0, 40),
+      ...(skeleton.buttons && skeleton.buttons.length > 0
+        ? { buttons: skeleton.buttons }
+        : {}),
       landmarks: Object.keys(skeleton.landmarks),
-    }, null, 2);
+    };
+
+    return JSON.stringify(payload, null, 2);
   }
 }

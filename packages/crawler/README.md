@@ -1,235 +1,190 @@
 # @alps-asd/crawler
 
-ALPS Website Crawler - Extract ALPS profiles from existing websites using efficient pattern-based analysis.
+Website crawler that extracts DOM skeletons, site transition graphs, and valid [ALPS](http://alps.io/) profiles from existing websites with zero runtime dependencies.
 
-## Overview
+> **Workspace package**: `@alps-asd/crawler` is currently a private package inside the `app-state-diagram` monorepo (`"private": true`). Build it from the repository root with `pnpm --filter @alps-asd/crawler build`.
 
-This package implements a token-efficient strategy for extracting ALPS (Application-Level Profile Semantics) profiles from live websites. Instead of analyzing every page, it uses intelligent URL pattern classification to minimize AI calls.
+## Requirements
 
-## Features
+- Node.js 20 or higher (uses built-in `fetch` by default)
 
-- **URL Pattern Classification**: Automatically groups similar URLs (`/products/123`, `/products/456` → same pattern)
-- **DOM Structure Extraction**: Removes text content, extracts only structural information
-- **AI-Powered ALPS Generation**: Generates semantic descriptors, states, and transitions from DOM skeleton
-- **Token Optimization**: Minimizes AI calls by analyzing unique page types only
+## Architecture
 
-## Installation
+Crawling is split into two independent phases so deterministic extraction can run anywhere (including MCP servers and AI skills without embedded API keys):
 
-```bash
-pnpm add @alps-asd/crawler
+```text
+Start URL
+  │
+  ▼
+Phase 1: discover()  [Deterministic, zero AI]
+  ├─ True BFS queue ({ url, depth }) with glob/RegExp exclude & static-asset skip
+  ├─ UrlPatternClassifier (deduplicates page types without collapsing static routes)
+  └─ DomSkeletonExtractor (zero-dep HTML parser → forms, links, headings, JSON-LD, landmarks)
+  │
+  ▼  DiscoveryResult (pages, edges, patterns, frontierQueue, failedUrls)
+Phase 2: crawl()     [Heuristic baseline OR AI-assisted with cross-page knownContext]
+  └─ reconcileAlpsDocument() → valid ALPS with state.descriptor links & resolved #refs
 ```
+
+### URL Pattern Classification
+
+`UrlPatternClassifier` deduplicates dynamic pages while preserving distinct static routes:
+
+| Input URL | Pattern | Notes |
+| --- | --- | --- |
+| `/cart`, `/checkout`, `/orders` | `/cart`, `/checkout`, `/orders` | Static top-level routes are never collapsed into `/{slug}` |
+| `/products/123`, `/products/456/` | `/products/{id}` | Trailing slashes normalized; matches once |
+| `/area/13/13116/` | `/area/{id}/{id2}` | Unique parameter names (no capture overwrite) |
+| `/blog/2024/01/post1` | `/blog/{year}/{month}/{slug}` | Contextual date detection (`/products/2024` stays `/{id}`) |
+| `/tokyo/a_13116/l_1467010/` | `/tokyo/a_{a_id}/l_{l_id}` | Prefixed numeric IDs |
+| `/users/alice`, `/users/bob` | `/users/{slug}` | Collection children; `/users/new` stays static |
+| `/regions/a`, `/b`, `/c`, `/d` | `/regions/{slug}` | Promoted automatically once sibling count reaches `slugThreshold` (default: `4`) |
+
+### DOM Skeleton Extraction
+
+`DomSkeletonExtractor` uses a lightweight zero-dependency HTML parser (`html-parser.ts`) that skips HTML comments, `<script>`, `<style>`, `<template>`, and `<noscript>`, decodes HTML entities, and extracts:
+
+- **Metadata**: `<title>`, `<meta name="description">` (any attribute order), `og:title`/`og:description`, `<link rel="canonical">`, `h1`–`h3` headings
+- **Structured data**: Schema.org `@type` and property keys from `<script type="application/ld+json">`
+- **Forms**: opening `<form>` `id`/`name`, resolved `action`, effective `method` (respecting `<input name="_method">` and `data-method`), `heading`, `submitText`, `<input>`/`<select>`/`<textarea>` with `required`, `<label>`, `placeholder`, `<option>` samples — including 0-input action forms (e.g. `POST /logout`)
+- **Links**: both concrete normalized `url` (for BFS fetching) and `text`/`rel`/`type` (`navigation` | `action` | `external`)
+- **Standalone buttons & landmarks**: non-form action `<button>` elements and HTML5/ARIA landmarks (`header`, `nav`, `main`, `aside`, `footer`, `search`)
 
 ## Usage
 
-### Basic Example
+### Zero-AI Baseline Crawl
+
+Produces a valid, diagram-ready ALPS document (0 errors in `@alps-asd/app-state-diagram` validator, all transitions linked from `state.descriptor`):
 
 ```typescript
 import { AlpsCrawler } from '@alps-asd/crawler';
 
 const crawler = new AlpsCrawler();
+const result = await crawler.crawl({
+  startUrl: 'https://example.com',
+  maxDepth: 2,
+  maxPages: 25,
+  excludePatterns: ['/admin/*', '/login'],
+  delayMs: 200,
+});
 
+console.log(JSON.stringify(result.alps, null, 2));
+console.log(result.stats);
+```
+
+### AI-Assisted Crawl
+
+Pass `callAI` to enrich states, semantics, and transitions with LLM inference. Previously discovered State and Semantic IDs are passed automatically via `knownContext` to keep cross-page references consistent:
+
+```typescript
+import { AlpsCrawler } from '@alps-asd/crawler';
+
+const crawler = new AlpsCrawler();
 const result = await crawler.crawl({
   startUrl: 'https://example.com',
   maxDepth: 3,
-  excludePatterns: ['/admin/*', '/login'],
-
-  // Provide AI function
-  callAI: async (prompt) => {
-    // Call your AI service (Claude, GPT, etc.)
-    return await yourAIService.call(prompt);
-  },
-
-  // Provide HTML fetch function
-  fetchHtml: async (url) => {
-    const response = await fetch(url);
-    return await response.text();
-  },
-
-  // Optional: track progress
+  excludePatterns: ['/admin/*', /\.pdf$/i],
+  callAI: async (prompt) => await yourAIService.call(prompt),
   onProgress: (status) => {
-    console.log(`Processing: ${status.currentUrl}`);
-    console.log(`Patterns found: ${status.patternsFound}`);
-    console.log(`AI calls made: ${status.aiCallsMade}`);
-  }
+    console.log(`[${status.status}] ${status.currentUrl} (${status.patternsFound} patterns)`);
+  },
+});
+```
+
+### Phase 1 Discovery Only & Multi-Session Resume
+
+```typescript
+const crawler = new AlpsCrawler();
+
+const firstPass = await crawler.discover({
+  startUrl: 'https://example.com',
+  maxDepth: 2,
+  maxPages: 10,
 });
 
-console.log('Generated ALPS:', JSON.stringify(result.alps, null, 2));
-console.log('Statistics:', result.stats);
+// Resume from leftover frontier in a later session
+const nextPass = await crawler.discover({
+  startUrl: 'https://example.com',
+  maxDepth: 3,
+  resumeState: {
+    visitedUrls: firstPass.visitedUrls,
+    frontierQueue: firstPass.frontierQueue,
+  },
+});
 ```
 
-### Individual Components
-
-You can also use individual components independently:
-
-#### URL Pattern Classifier
+### Using Individual Components
 
 ```typescript
-import { UrlPatternClassifier } from '@alps-asd/crawler';
+import {
+  UrlPatternClassifier,
+  DomSkeletonExtractor,
+  generatePrompt,
+  parseAIResponse,
+  buildHeuristicAlps,
+  reconcileAlpsDocument,
+} from '@alps-asd/crawler';
 
-const classifier = new UrlPatternClassifier();
-
-const classification1 = classifier.classify('https://example.com/products/123');
-// { pattern: '/products/{id}', isNewPattern: true }
-
-const classification2 = classifier.classify('https://example.com/products/456');
-// { pattern: '/products/{id}', isNewPattern: false }  // Same pattern!
-
-console.log(classifier.getStats());
-// { totalPatterns: 1, totalUrls: 2, patterns: [...] }
-```
-
-#### DOM Skeleton Extractor
-
-```typescript
-import { DomSkeletonExtractor } from '@alps-asd/crawler';
+const classifier = new UrlPatternClassifier({ slugThreshold: 4 });
+const match = classifier.classify('https://example.com/products/123');
+// match.pattern.pattern === '/products/{id}', match.params === { id: '123' }
 
 const extractor = new DomSkeletonExtractor();
-const html = '<html>...</html>';
-
 const skeleton = extractor.extract(html, 'https://example.com/products/123');
-
-console.log(skeleton.title);        // Page title
-console.log(skeleton.forms);        // Form structures (without text)
-console.log(skeleton.links);        // Link patterns
-console.log(skeleton.landmarks);    // nav, main, footer, etc.
-```
-
-#### ALPS Descriptor Generator
-
-```typescript
-import { AlpsDescriptorGenerator, generatePrompt } from '@alps-asd/crawler';
-
-const generator = new AlpsDescriptorGenerator();
-
-// Generate prompt for AI
-const prompt = generatePrompt(skeleton, '/products/{id}');
-
-// Or use the generator directly
-const descriptors = await generator.generate(
-  skeleton,
-  '/products/{id}',
-  callAI
-);
-
-console.log(descriptors.state);       // Page state descriptor
-console.log(descriptors.semantics);   // Semantic field descriptors
-console.log(descriptors.transitions); // Transition descriptors
-```
-
-## How It Works
-
-### Three-Layer Strategy
-
-**Strategy 1: URL Pattern Classification (No AI)**
-```
-/products/123   ]
-/products/456   ]→  Pattern: /products/{id}  → Analyze ONCE
-/products/789   ]
-```
-
-**Strategy 2: DOM Structure Extraction (Lightweight)**
-```html
-<!-- Original HTML (thousands of tokens) -->
-<div class="product-card">
-  <h1>iPhone 15 Pro - The best iPhone ever...</h1>
-  <button>Add to Cart</button>
-</div>
-
-<!-- Extracted Skeleton (minimal tokens) -->
-{
-  "forms": [{"action": "/cart/add", "inputs": ["productId", "quantity"]}],
-  "links": [{"href": "/products"}],
-  "landmarks": ["nav", "main"]
-}
-```
-
-**Strategy 3: ALPS Generation (AI-Powered)**
-```
-DOM Skeleton → AI Analysis → ALPS Descriptors
-{
-  "state": {"id": "ProductDetail", ...},
-  "semantics": [{"id": "productId", ...}],
-  "transitions": [{"id": "doAddToCart", ...}]
-}
+const prompt = generatePrompt(skeleton, match.pattern.pattern, { classifier });
 ```
 
 ## API Reference
 
-### `AlpsCrawler`
+### `DiscoverOptions` / `CrawlOptions`
 
-Main orchestrator for crawling websites and generating ALPS profiles.
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `startUrl` | `string` | required | Entry URL (`http://` or `https://`) |
+| `maxDepth` | `number` | `3` | Maximum BFS hop depth from `startUrl` |
+| `maxPages` | `number` | `50` | Maximum number of pages to fetch |
+| `maxPatterns` | `number` | `30` | Maximum unique URL patterns to analyze |
+| `excludePatterns` | `Array<string \| RegExp>` | `[]` | Glob strings (e.g. `'/admin/*'`, `'/login'`) or `RegExp` |
+| `fetchHtml` | `(url: string) => Promise<string>` | built-in `fetch` | Custom HTML fetcher (e.g. with auth cookies or headless browser) |
+| `delayMs` | `number` | `0` | Delay in ms between HTTP fetches |
+| `timeoutMs` | `number` | `15000` | Timeout in ms for the default fetcher |
+| `includeSubdomains` | `boolean` | `false` | Follow links to subdomains of `startUrl` |
+| `slugThreshold` | `number` | `4` | Distinct non-root sibling count before `{slug}` promotion |
+| `resumeState` | `ResumeState` | — | `{ visitedUrls, frontierQueue }` for handover continuation |
+| `onProgress` | `(status: CrawlProgress) => void` | — | Progress callback |
+| `callAI` (`CrawlOptions`) | `(prompt: string) => Promise<string>` | — | Optional LLM callback; omits for deterministic heuristic ALPS |
+| `title` (`CrawlOptions`) | `string` | hostname-based | Title for the generated ALPS document |
 
-#### Methods
+### Subpath Exports
 
-- `crawl(options: CrawlOptions): Promise<CrawlResult>`
+- `@alps-asd/crawler` — `AlpsCrawler`, `compileExcludePattern`, `defaultFetchHtml`, and all component exports
+- `@alps-asd/crawler/url-classifier` — `UrlPatternClassifier`, `normalizePathname`, `normalizeCrawlUrl`
+- `@alps-asd/crawler/html-parser` — `parseHtml`, `findElements`, `getTextContent`, `decodeHtmlEntities`
+- `@alps-asd/crawler/dom-extractor` — `DomSkeletonExtractor`
+- `@alps-asd/crawler/alps-generator` — `AlpsDescriptorGenerator`, `ALPS_EXTRACTION_PROMPT`, `generatePrompt`, `parseAIResponse`, `buildHeuristicAlps`, `reconcileAlpsDocument`, `deriveStateIdFromPattern`
 
-#### Types
+## MCP Integration
 
-```typescript
-interface CrawlOptions {
-  startUrl: string;
-  maxDepth?: number;
-  excludePatterns?: string[];
-  callAI: (prompt: string) => Promise<string>;
-  fetchHtml: (url: string) => Promise<string>;
-  onProgress?: (status: CrawlProgress) => void;
-}
+`@alps-asd/mcp` dynamically loads `@alps-asd/crawler` when built in the monorepo to power the `crawl_and_extract_alps` tool:
 
-interface CrawlResult {
-  alps: AlpsDocument;
-  stats: {
-    totalUrls: number;
-    uniquePatterns: number;
-    aiCallsMade: number;
-    tokensEstimated: number;
-  };
-  visitedUrls: string[];
-  frontierQueue: string[];
-}
+```bash
+pnpm --filter @alps-asd/crawler build
+pnpm --filter @alps-asd/mcp build
 ```
-
-### Exports
-
-```typescript
-// Main crawler
-export { AlpsCrawler }
-
-// Components
-export { UrlPatternClassifier }
-export { DomSkeletonExtractor }
-export { AlpsDescriptorGenerator }
-
-// Utilities
-export { ALPS_EXTRACTION_PROMPT, generatePrompt, parseAIResponse }
-
-// Types
-export type { AlpsDescriptor, AlpsDocument, AlpsLink }
-export type { UrlPattern, UrlClassification }
-export type { DomSkeleton, FormInfo, LinkInfo }
-export type { PageDescriptors }
-export type { CrawlOptions, CrawlResult, CrawlProgress }
-```
-
-## Best Practices
-
-1. **Start Small**: Use `maxDepth: 2` initially to test
-2. **Exclude Auth Pages**: Add login/admin pages to `excludePatterns`
-3. **Monitor Progress**: Use `onProgress` callback to track crawling
-4. **Save State**: Use `frontierQueue` from results for multi-session crawling
 
 ## Limitations
 
-- Cannot access pages behind authentication (unless cookies provided)
-- JavaScript-heavy SPAs may not be fully analyzed
-- External services are noted but not crawled
-- AI inference may miss domain-specific semantics
+- Does not automatically evaluate `robots.txt`; configure `excludePatterns` and `delayMs` for polite crawling.
+- Does not execute client-side JavaScript (pass a custom `fetchHtml` backed by Playwright/Puppeteer for JS-only SPAs or authenticated pages).
+- External origins are recorded as `type: 'external'` links and are not crawled.
 
-## Integration
+## Development
 
-This package is designed to work with:
-- **ALPS Skill** (`.claude/skills/alps/`) - AI-powered ALPS generation
-- **MCP Server** (`@alps-asd/mcp`) - Model Context Protocol integration
-- **CLI Tools** - Standalone crawling utilities
+```bash
+pnpm --filter @alps-asd/crawler build
+pnpm --filter @alps-asd/crawler test
+pnpm --filter @alps-asd/crawler test:coverage
+```
 
 ## License
 

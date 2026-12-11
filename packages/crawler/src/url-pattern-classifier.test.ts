@@ -1,0 +1,172 @@
+import {
+  UrlPatternClassifier,
+  normalizePathname,
+  normalizeCrawlUrl,
+} from './url-pattern-classifier.js';
+
+describe('UrlPatternClassifier', () => {
+  describe('normalization helpers', () => {
+    it('normalizes pathnames and removes trailing slashes except root', () => {
+      expect(normalizePathname('/')).toBe('/');
+      expect(normalizePathname('/products/')).toBe('/products');
+      expect(normalizePathname('/products//123/')).toBe('/products/123');
+    });
+
+    it('strips URL fragments and normalizes pathname', () => {
+      expect(normalizeCrawlUrl('https://example.com/products/123/#details')).toBe(
+        'https://example.com/products/123'
+      );
+      expect(normalizeCrawlUrl('https://example.com/#top')).toBe('https://example.com/');
+    });
+  });
+
+  describe('static route preservation (no over-aggressive {slug})', () => {
+    it('keeps distinct top-level static routes separate', () => {
+      const classifier = new UrlPatternClassifier();
+      const routes = [
+        'https://example.com/',
+        'https://example.com/cart',
+        'https://example.com/checkout',
+        'https://example.com/orders',
+        'https://example.com/pricing',
+        'https://example.com/privacy',
+        'https://example.com/lawyers',
+      ];
+
+      const results = routes.map(u => classifier.classify(u));
+      expect(results.every(r => r.isNewPattern)).toBe(true);
+      expect(results.map(r => r.pattern.pattern)).toEqual([
+        '/',
+        '/cart',
+        '/checkout',
+        '/orders',
+        '/pricing',
+        '/privacy',
+        '/lawyers',
+      ]);
+    });
+
+    it('keeps static action keywords distinct even after a collection {slug} is registered', () => {
+      const classifier = new UrlPatternClassifier();
+
+      const alice = classifier.classify('https://example.com/users/alice');
+      expect(alice.pattern.pattern).toBe('/users/{slug}');
+      expect(alice.isNewPattern).toBe(true);
+
+      const bob = classifier.classify('https://example.com/users/bob');
+      expect(bob.pattern.pattern).toBe('/users/{slug}');
+      expect(bob.isNewPattern).toBe(false);
+      expect(bob.params).toEqual({ slug: 'bob' });
+
+      const newUser = classifier.classify('https://example.com/users/new');
+      expect(newUser.pattern.pattern).toBe('/users/new');
+      expect(newUser.isNewPattern).toBe(true);
+
+      const searchUsers = classifier.classify('https://example.com/users/search');
+      expect(searchUsers.pattern.pattern).toBe('/users/search');
+      expect(searchUsers.isNewPattern).toBe(true);
+    });
+  });
+
+  describe('dynamic segment detection', () => {
+    it('classifies numeric IDs and matches trailing slash variants without overwriting', () => {
+      const classifier = new UrlPatternClassifier();
+
+      const first = classifier.classify('https://example.com/products/123');
+      expect(first.pattern.pattern).toBe('/products/{id}');
+      expect(first.isNewPattern).toBe(true);
+      expect(first.params).toEqual({ id: '123' });
+
+      const second = classifier.classify('https://example.com/products/456/');
+      expect(second.pattern.pattern).toBe('/products/{id}');
+      expect(second.isNewPattern).toBe(false);
+      expect(second.params).toEqual({ id: '456' });
+      expect(classifier.getStats().totalPatterns).toBe(1);
+      expect(classifier.getStats().totalUrls).toBe(2);
+    });
+
+    it('detects contextual year/month/day without treating /products/2024 as a year', () => {
+      const classifier = new UrlPatternClassifier();
+
+      const post1 = classifier.classify('https://example.com/blog/2024/01/post1');
+      expect(post1.pattern.pattern).toBe('/blog/{year}/{month}/{slug}');
+      expect(post1.params).toEqual({ year: '2024', month: '01', slug: 'post1' });
+
+      const post2 = classifier.classify('https://example.com/blog/2024/02/post2');
+      expect(post2.isNewPattern).toBe(false);
+      expect(post2.params).toEqual({ year: '2024', month: '02', slug: 'post2' });
+
+      const daily = classifier.classify('https://example.com/news/2024/01/15/breaking-story-now');
+      expect(daily.pattern.pattern).toBe('/news/{year}/{month}/{day}/{slug}');
+      expect(daily.params).toEqual({
+        year: '2024',
+        month: '01',
+        day: '15',
+        slug: 'breaking-story-now',
+      });
+
+      const product = classifier.classify('https://example.com/products/2024');
+      expect(product.pattern.pattern).toBe('/products/{id}');
+    });
+
+    it('detects UUIDs, ISO dates, and prefixed IDs', () => {
+      const classifier = new UrlPatternClassifier();
+
+      const uuid = classifier.classify(
+        'https://example.com/orders/550e8400-e29b-41d4-a716-446655440000'
+      );
+      expect(uuid.pattern.pattern).toBe('/orders/{uuid}');
+
+      const date = classifier.classify('https://example.com/schedule/2026-05-01');
+      expect(date.pattern.pattern).toBe('/schedule/{date}');
+
+      const lawyer1 = classifier.classify('https://example.com/tokyo/a_13116/l_1467010/');
+      expect(lawyer1.pattern.pattern).toBe('/tokyo/a_{a_id}/l_{l_id}');
+      expect(lawyer1.params).toEqual({ a_id: '13116', l_id: '1467010' });
+
+      const lawyer2 = classifier.classify('https://example.com/tokyo/a_13101/l_999999/');
+      expect(lawyer2.isNewPattern).toBe(false);
+      expect(lawyer2.params).toEqual({ a_id: '13101', l_id: '999999' });
+    });
+
+    it('assigns unique parameter names when multiple numeric IDs appear in one path', () => {
+      const classifier = new UrlPatternClassifier();
+
+      const first = classifier.classify('https://example.com/area/13/13116/');
+      expect(first.pattern.pattern).toBe('/area/{id}/{id2}');
+      expect(first.params).toEqual({ id: '13', id2: '13116' });
+
+      const second = classifier.classify('https://example.com/area/27/27100');
+      expect(second.isNewPattern).toBe(false);
+      expect(second.params).toEqual({ id: '27', id2: '27100' });
+    });
+
+    it('promotes non-root sibling segments to {slug} once slugThreshold is reached', () => {
+      const classifier = new UrlPatternClassifier({ slugThreshold: 3 });
+
+      expect(classifier.classify('https://example.com/regions/tokyo').pattern.pattern).toBe('/regions/tokyo');
+      expect(classifier.classify('https://example.com/regions/osaka').pattern.pattern).toBe('/regions/osaka');
+      expect(classifier.classify('https://example.com/regions/kyoto').pattern.pattern).toBe('/regions/{slug}');
+
+      const fukuoka = classifier.classify('https://example.com/regions/fukuoka');
+      expect(fukuoka.pattern.pattern).toBe('/regions/{slug}');
+      expect(fukuoka.isNewPattern).toBe(false);
+    });
+  });
+
+  describe('predict() non-mutating behavior', () => {
+    it('does not register patterns until classify() is called', () => {
+      const classifier = new UrlPatternClassifier();
+
+      const p1 = classifier.predict('https://example.com/products/100');
+      expect(p1.isNewPattern).toBe(true);
+      expect(classifier.getPatterns()).toHaveLength(0);
+
+      const p2 = classifier.predict('https://example.com/products/200');
+      expect(p2.isNewPattern).toBe(true);
+
+      classifier.classify('https://example.com/products/100');
+      expect(classifier.predict('https://example.com/products/200').isNewPattern).toBe(false);
+    });
+  });
+});
