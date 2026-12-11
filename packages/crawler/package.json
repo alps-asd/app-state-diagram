@@ -9,6 +9,7 @@
   "exports": {
     ".": "./dist/index.js",
     "./url-classifier": "./dist/url-pattern-classifier.js",
+    "./html-parser": "./dist/html-parser.js",
     "./dom-extractor": "./dist/dom-skeleton-extractor.js",
     "./alps-generator": "./dist/alps-descriptor-generator.js"
   },
@@ -17,7 +18,9 @@
   ],
   "scripts": {
     "build": "tsc",
-    "clean": "rm -rf dist"
+    "clean": "rm -rf dist",
+    "test": "jest",
+    "test:coverage": "jest --coverage"
   },
   "keywords": [
     "alps",

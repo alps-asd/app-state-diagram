@@ -1,17 +1,18 @@
 /**
  * ALPS Descriptor Generator
  *
- * Generates ALPS descriptors from DOM skeleton using AI analysis.
- * Strategy 3: Convert DOM structure → ALPS semantics.
- *
- * This module provides the AI prompt and result parsing logic.
+ * Converts extracted DOM skeletons into valid ALPS descriptors via:
+ * 1. AI-powered extraction with cross-page context and robust response normalization
+ * 2. Deterministic zero-AI heuristic synthesis from discovered site graphs
+ * 3. Final reconciliation pass ensuring valid state-transition links and zero broken refs
  */
 
-import { DomSkeleton } from './dom-skeleton-extractor.js';
-import { AlpsDescriptor } from './types.js';
+import { DomSkeleton, DomSkeletonExtractor, FormInfo } from './dom-skeleton-extractor.js';
+import { UrlPatternClassifier } from './url-pattern-classifier.js';
+import { AlpsDescriptor, AlpsDocument } from './types.js';
 
 export interface PageDescriptors {
-  /** Page state descriptor */
+  /** Page state descriptor (with descriptor references to its semantics and transitions) */
   state: AlpsDescriptor;
   /** Semantic fields used in this page */
   semantics: AlpsDescriptor[];
@@ -19,8 +20,64 @@ export interface PageDescriptors {
   transitions: AlpsDescriptor[];
 }
 
+export interface GenerationContext {
+  /** States already discovered/named on previous pages */
+  knownStates?: Array<{ id: string; urlPattern: string; title?: string }>;
+  /** Semantic field IDs already defined */
+  knownSemantics?: string[];
+  /** Classifier for compacting link hrefs into URL patterns */
+  classifier?: UrlPatternClassifier;
+}
+
+export interface DiscoveredPageInput {
+  url: string;
+  urlPattern: string;
+  depth: number;
+  skeleton: DomSkeleton;
+}
+
+export interface SiteEdgeInput {
+  fromPattern: string;
+  toPattern: string;
+  href: string;
+  linkText?: string;
+  type: 'navigation' | 'action';
+}
+
+const VALID_TRANSITION_TYPES = new Set(['safe', 'unsafe', 'idempotent']);
+const VALID_DESCRIPTOR_TYPES = new Set(['semantic', 'safe', 'unsafe', 'idempotent']);
+
+const SCHEMA_ORG_MAP: Record<string, string> = {
+  id: 'https://schema.org/identifier',
+  identifier: 'https://schema.org/identifier',
+  email: 'https://schema.org/email',
+  mail: 'https://schema.org/email',
+  phone: 'https://schema.org/telephone',
+  tel: 'https://schema.org/telephone',
+  telephone: 'https://schema.org/telephone',
+  name: 'https://schema.org/name',
+  username: 'https://schema.org/name',
+  fullname: 'https://schema.org/name',
+  title: 'https://schema.org/title',
+  description: 'https://schema.org/description',
+  url: 'https://schema.org/url',
+  price: 'https://schema.org/price',
+  quantity: 'https://schema.org/quantity',
+  qty: 'https://schema.org/quantity',
+  date: 'https://schema.org/dateCreated',
+  address: 'https://schema.org/address',
+  query: 'https://schema.org/query',
+  q: 'https://schema.org/query',
+  search: 'https://schema.org/query',
+  keyword: 'https://schema.org/keywords',
+  category: 'https://schema.org/category',
+};
+
+const IDEMPOTENT_ACTION_RE = /\b(update|edit|save|modify|delete|remove|destroy|cancel|unsubscribe|put|patch)\b/i;
+const UNSAFE_ACTION_RE = /\b(create|add|new|submit|post|register|signup|buy|checkout|order|request|send|pay|book|subscribe)\b/i;
+
 /**
- * System prompt for AI to extract ALPS descriptors from DOM skeleton.
+ * System prompt for AI to extract ALPS descriptors from a DOM skeleton.
  */
 export const ALPS_EXTRACTION_PROMPT = `You are an ALPS (Application-Level Profile Semantics) expert analyzing web page structures.
 
@@ -28,11 +85,16 @@ Your task: Analyze the provided DOM skeleton and extract ALPS descriptors.
 
 ## Input Format
 You will receive a JSON object with:
+- urlPattern: Normalized URL pattern for this page type
 - title: Page title
-- description: Meta description
-- forms: Array of forms with inputs
-- links: Array of links (navigation/action)
-- landmarks: Semantic HTML5 elements (nav, main, etc.)
+- description: Meta description (optional)
+- headings: Main h1-h3 headings (optional)
+- structuredData: Schema.org JSON-LD types and properties found on the page (optional)
+- forms: Array of forms with id, heading, action, method, submitText, and inputs
+- links: Array of same-domain links with type (navigation/action), href, text, and rel
+- buttons: Standalone action buttons outside forms (optional)
+- landmarks: Semantic HTML5 / ARIA landmarks
+- knownContext: Previously discovered states and semantic IDs to reuse for cross-page consistency (optional)
 
 ## Output Format
 Return a JSON object with:
@@ -40,13 +102,20 @@ Return a JSON object with:
 {
   "state": {
     "id": "PageName",
+    "type": "semantic",
     "title": "Human-readable page name",
     "doc": {"value": "What user sees on this page"},
-    "tag": "domain-xxx flow-yyy"
+    "tag": "domain-xxx flow-yyy",
+    "descriptor": [
+      {"href": "#fieldName"},
+      {"href": "#goTargetPage"},
+      {"href": "#doSubmitForm"}
+    ]
   },
   "semantics": [
     {
       "id": "fieldName",
+      "type": "semantic",
       "title": "Field Title",
       "def": "https://schema.org/PropertyName",
       "doc": {"value": "Field description, format, validation rules"}
@@ -77,202 +146,744 @@ Return a JSON object with:
 ## Analysis Guidelines
 
 ### 1. State Identification (Page Role)
-- Use PascalCase (e.g., "ProductList", "UserProfile")
-- Derive from page title, URL pattern, and content structure
-- State represents "what the user sees"
+- Use PascalCase (e.g., "ProductList", "ProductDetail", "UserProfile")
+- Reuse matching State IDs from knownContext when present
+- Include all page semantic fields and outgoing transitions in \`state.descriptor\` via \`{"href": "#id"}\`
 
 ### 2. Semantic Fields (Data Elements)
-- Extract from form inputs (name, type, required)
-- Use camelCase (e.g., "userId", "productName")
-- Add schema.org links when applicable (def)
-- Document validation rules, formats in doc.value
+- Extract from form inputs and structuredData properties
+- Use camelCase (e.g., "userId", "productName") and reuse IDs from knownContext
+- Add schema.org links in \`def\` when applicable
 
 ### 3. Transition Extraction
+**From Links and GET Forms (safe transitions):**
+- Prefix: "go" (e.g., "goProductDetail", "goSearchResults")
+- Type: "safe"
+- \`rt\` MUST point to the target state (e.g., "#ProductDetail") and match knownContext when available
 
-**From Links (safe transitions):**
-- Prefix: "go" (e.g., "goProductDetail")
-- Type: "safe" (GET operations)
-- Infer target state from link href pattern
-- Must include target state name in id (goProductList → rt: "#ProductList")
+**From POST/PUT/PATCH/DELETE Forms and Action Buttons (unsafe/idempotent transitions):**
+- Prefix: "do" (e.g., "doCreateOrder", "doUpdateProfile", "doDeleteBookmark")
+- Type: "unsafe" for POST/create/add/submit, "idempotent" for PUT/PATCH/DELETE/update/edit/save/remove
+- Use form method, submitText, heading, and action URL together to determine type
+- List input fields in \`descriptor\` array via \`{"href": "#fieldName"}\`
 
-**From Forms (unsafe/idempotent transitions):**
-- Prefix: "do" (e.g., "doCreateUser", "doUpdateProfile")
-- Type: "unsafe" for POST (create), "idempotent" for PUT/DELETE (update/delete)
-- Determine type from:
-  - Method: POST → unsafe, PUT/PATCH/DELETE → idempotent
-  - Button text: "Create/Add/Submit" → unsafe, "Update/Edit/Save" → idempotent, "Delete/Remove" → idempotent
-  - Form action: "/create" → unsafe, "/update" or "/edit" → idempotent
-- List required fields in descriptor array
-
-### 4. Semantic Inference
-
-**Flow tags** (user journey):
-- Purchase: flow-purchase
-- Consultation: flow-consult
-- Registration: flow-register
-- Search: flow-search
-- Cancellation: flow-cancel
-
-**Domain tags** (technical area):
-- domain-search, domain-cart, domain-payment, domain-auth, domain-profile, etc.
-
-### 5. Special Cases
-
-**Navigation links:**
-- Home, back, cancel → safe transitions to known states
-
-**Action buttons:**
-- "Add to cart", "Buy now" → unsafe transitions
-- "Update", "Save changes" → idempotent transitions
-- "Delete", "Remove" → idempotent transitions
-
-**External links:**
-- Skip external domain links (type: "external")
-- Focus on same-domain navigation only
-
-## Example
-
-Input:
-\`\`\`json
-{
-  "title": "Product Details - iPhone 15",
-  "description": "View product details and add to cart",
-  "forms": [{
-    "id": "add-to-cart-form",
-    "action": "/cart/add",
-    "method": "POST",
-    "inputs": ["productId:hidden*", "quantity:number*", "variant:select"]
-  }],
-  "links": [
-    {"type": "navigation", "href": "/products"},
-    {"type": "navigation", "href": "/cart"}
-  ],
-  "landmarks": ["nav", "main", "footer"]
-}
-\`\`\`
-
-Output:
-\`\`\`json
-{
-  "state": {
-    "id": "ProductDetail",
-    "title": "Product Detail Page",
-    "doc": {"value": "Displays detailed information about a single product. User can select variants and add to cart."},
-    "tag": "domain-product flow-purchase"
-  },
-  "semantics": [
-    {
-      "id": "productId",
-      "title": "Product ID",
-      "def": "https://schema.org/identifier",
-      "doc": {"value": "Unique product identifier. Required for cart operations."}
-    },
-    {
-      "id": "quantity",
-      "title": "Quantity",
-      "def": "https://schema.org/quantity",
-      "doc": {"value": "Number of items to add. Minimum: 1, Maximum: 99."}
-    },
-    {
-      "id": "variant",
-      "title": "Product Variant",
-      "doc": {"value": "Selected product variant (e.g., color, size). Format: variant ID."}
-    }
-  ],
-  "transitions": [
-    {
-      "id": "goProductList",
-      "type": "safe",
-      "rt": "#ProductList",
-      "title": "Go to Product List",
-      "tag": "domain-product flow-purchase",
-      "doc": {"value": "Navigate back to product listing page."}
-    },
-    {
-      "id": "goCart",
-      "type": "safe",
-      "rt": "#Cart",
-      "title": "Go to Cart",
-      "tag": "domain-cart flow-purchase",
-      "doc": {"value": "Navigate to shopping cart page."}
-    },
-    {
-      "id": "doAddToCart",
-      "type": "unsafe",
-      "rt": "#Cart",
-      "title": "Add to Cart",
-      "tag": "domain-cart flow-purchase",
-      "doc": {"value": "Add product to shopping cart. Creates new cart item or increments quantity if already exists."},
-      "descriptor": [
-        {"href": "#productId"},
-        {"href": "#quantity"},
-        {"href": "#variant"}
-      ]
-    }
-  ]
-}
-\`\`\`
-
-## Important Rules
-
-1. **Be conservative**: Only extract what's clearly visible in the DOM skeleton
-2. **Consistent naming**: Follow ALPS conventions strictly
-3. **No hallucination**: Don't invent fields or transitions not present in input
-4. **Safe transition naming**: MUST include target state name (goProductList → rt: "#ProductList")
-5. **Schema.org links**: Use when field maps to standard vocabulary
-6. **Tag everything**: Add domain and flow tags to states and transitions
-
-Return only the JSON object, no additional text.`;
+### 4. Rules
+1. Be conservative: extract only what is evidenced in the DOM skeleton
+2. \`tag\` MUST be a space-separated string, NEVER an array
+3. Every transition MUST have \`type\` (safe/unsafe/idempotent) and \`rt\` ("#TargetState")
+4. Safe transitions start with \`go\`, unsafe/idempotent transitions start with \`do\`
+5. Return ONLY the JSON object, with no surrounding commentary.`;
 
 /**
- * Parse AI response into PageDescriptors.
+ * Extract the first JSON object string from an AI response that may contain
+ * prose and/or markdown code fences.
  */
-export function parseAIResponse(aiResponse: string): PageDescriptors {
-  // Remove markdown code blocks if present
-  let jsonStr = aiResponse.trim();
-  if (jsonStr.startsWith('```')) {
-    jsonStr = jsonStr.replace(/```json\n?/g, '').replace(/```\n?/g, '');
+function extractJsonObject(raw: string): string {
+  const trimmed = raw.trim();
+
+  // 1. Prefer an explicit markdown fenced block containing JSON
+  const fenceRegex = /```(?:json)?\s*([\s\S]*?)```/gi;
+  let match: RegExpExecArray | null;
+  while ((match = fenceRegex.exec(trimmed)) !== null) {
+    const candidate = match[1].trim();
+    if (candidate.startsWith('{') && candidate.endsWith('}')) {
+      return candidate;
+    }
   }
 
-  const parsed = JSON.parse(jsonStr);
+  // 2. Direct JSON object
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    return trimmed;
+  }
 
-  return {
-    state: parsed.state,
-    semantics: parsed.semantics || [],
-    transitions: parsed.transitions || [],
-  };
+  // 3. Scan for the first balanced {...} block outside string literals
+  const start = trimmed.indexOf('{');
+  if (start === -1) {
+    throw new Error('AI response does not contain a JSON object');
+  }
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      depth++;
+    } else if (ch === '}') {
+      depth--;
+      if (depth === 0) {
+        return trimmed.slice(start, i + 1);
+      }
+    }
+  }
+
+  throw new Error('AI response contains an unterminated JSON object');
+}
+
+function normalizeTag(tag: unknown): string | undefined {
+  if (typeof tag === 'string') {
+    const trimmed = tag.trim();
+    return trimmed || undefined;
+  }
+  if (Array.isArray(tag)) {
+    const joined = tag
+      .map(t => String(t).trim())
+      .filter(Boolean)
+      .join(' ');
+    return joined || undefined;
+  }
+  return undefined;
+}
+
+function normalizeDoc(doc: unknown): AlpsDescriptor['doc'] {
+  if (typeof doc === 'string') {
+    return { value: doc };
+  }
+  if (doc && typeof doc === 'object' && 'value' in doc) {
+    const record = doc as { value: unknown; format?: unknown };
+    return {
+      value: String(record.value),
+      ...(typeof record.format === 'string' ? { format: record.format } : {}),
+    };
+  }
+  return undefined;
+}
+
+function normalizeRt(rt: unknown, fallbackStateId: string): string {
+  if (typeof rt === 'string' && rt.trim()) {
+    const clean = rt.trim();
+    return clean.startsWith('#') ? clean : `#${clean}`;
+  }
+  return `#${fallbackStateId}`;
+}
+
+function normalizeRefList(refs: unknown): AlpsDescriptor[] | undefined {
+  if (!Array.isArray(refs)) {
+    return undefined;
+  }
+  const seen = new Set<string>();
+  const normalized: AlpsDescriptor[] = [];
+  for (const item of refs) {
+    if (!item || typeof item !== 'object') {
+      continue;
+    }
+    const rawHref = (item as { href?: unknown }).href;
+    if (typeof rawHref === 'string' && rawHref.trim()) {
+      const href = rawHref.trim().startsWith('#') ? rawHref.trim() : `#${rawHref.trim()}`;
+      if (!seen.has(href)) {
+        seen.add(href);
+        normalized.push({ href });
+      }
+    }
+  }
+  return normalized.length > 0 ? normalized : undefined;
 }
 
 /**
- * Generate AI prompt from DOM skeleton.
+ * Parse and validate an AI response into normalized PageDescriptors.
+ * Guarantees that state.descriptor links its semantics and outgoing transitions.
  */
-export function generatePrompt(skeleton: DomSkeleton, urlPattern: string): string {
-  const skeletonJson = JSON.stringify({
-    title: skeleton.title,
-    description: skeleton.description,
-    urlPattern,
-    forms: skeleton.forms.map(f => ({
-      id: f.id,
-      action: f.action,
-      method: f.method,
-      inputs: f.inputs.map(i => `${i.name}:${i.type}${i.required ? '*' : ''}`),
-    })),
-    links: skeleton.links.map(l => ({
-      type: l.type,
-      href: l.href,
-    })),
-    landmarks: Object.keys(skeleton.landmarks),
-  }, null, 2);
+export function parseAIResponse(aiResponse: string): PageDescriptors {
+  const jsonStr = extractJsonObject(aiResponse);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonStr);
+  } catch (err) {
+    throw new Error(`Invalid JSON in AI response: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('AI response JSON must be an object');
+  }
+
+  const record = parsed as Record<string, unknown>;
+  const rawState = record.state;
+  if (!rawState || typeof rawState !== 'object' || Array.isArray(rawState)) {
+    throw new Error('AI response is missing required "state" object');
+  }
+
+  const stateRecord = rawState as Record<string, unknown>;
+  const stateId = typeof stateRecord.id === 'string' ? stateRecord.id.trim() : '';
+  if (!stateId) {
+    throw new Error('AI response "state" is missing required "id"');
+  }
+
+  const rawSemantics = Array.isArray(record.semantics) ? record.semantics : [];
+  const semantics: AlpsDescriptor[] = [];
+  const semanticIds = new Set<string>();
+
+  for (const raw of rawSemantics) {
+    if (!raw || typeof raw !== 'object') {
+      continue;
+    }
+    const s = raw as Record<string, unknown>;
+    const id = typeof s.id === 'string' ? s.id.trim() : '';
+    if (!id || semanticIds.has(id)) {
+      continue;
+    }
+    semanticIds.add(id);
+    const tag = normalizeTag(s.tag);
+    const doc = normalizeDoc(s.doc);
+    semantics.push({
+      id,
+      type: 'semantic',
+      ...(typeof s.title === 'string' && s.title.trim() ? { title: s.title.trim() } : {}),
+      ...(typeof s.def === 'string' && s.def.trim() ? { def: s.def.trim() } : {}),
+      ...(doc ? { doc } : {}),
+      ...(tag ? { tag } : {}),
+    });
+  }
+
+  const rawTransitions = Array.isArray(record.transitions) ? record.transitions : [];
+  const transitions: AlpsDescriptor[] = [];
+  const transitionIds = new Set<string>();
+
+  for (const raw of rawTransitions) {
+    if (!raw || typeof raw !== 'object') {
+      continue;
+    }
+    const t = raw as Record<string, unknown>;
+    const id = typeof t.id === 'string' ? t.id.trim() : '';
+    if (!id || transitionIds.has(id)) {
+      continue;
+    }
+    transitionIds.add(id);
+
+    const rawType = typeof t.type === 'string' ? t.type.toLowerCase() : '';
+    const type: 'safe' | 'unsafe' | 'idempotent' = VALID_TRANSITION_TYPES.has(rawType)
+      ? (rawType as 'safe' | 'unsafe' | 'idempotent')
+      : id.startsWith('go')
+        ? 'safe'
+        : 'unsafe';
+
+    const tag = normalizeTag(t.tag);
+    const doc = normalizeDoc(t.doc);
+    const descriptor = normalizeRefList(t.descriptor);
+
+    transitions.push({
+      id,
+      type,
+      rt: normalizeRt(t.rt, stateId),
+      ...(typeof t.title === 'string' && t.title.trim() ? { title: t.title.trim() } : {}),
+      ...(doc ? { doc } : {}),
+      ...(tag ? { tag } : {}),
+      ...(descriptor ? { descriptor } : {}),
+    });
+  }
+
+  // Merge existing state.descriptor refs with extracted semantics and transitions
+  const stateRefSet = new Set<string>();
+  const stateRefs: AlpsDescriptor[] = [];
+  const pushRef = (id: string) => {
+    const href = id.startsWith('#') ? id : `#${id}`;
+    if (!stateRefSet.has(href)) {
+      stateRefSet.add(href);
+      stateRefs.push({ href });
+    }
+  };
+
+  for (const existing of normalizeRefList(stateRecord.descriptor) ?? []) {
+    if (existing.href) {
+      pushRef(existing.href);
+    }
+  }
+  for (const semantic of semantics) {
+    if (semantic.id) {
+      pushRef(semantic.id);
+    }
+  }
+  for (const transition of transitions) {
+    if (transition.id) {
+      pushRef(transition.id);
+    }
+  }
+
+  const stateTag = normalizeTag(stateRecord.tag);
+  const stateDoc = normalizeDoc(stateRecord.doc);
+  const state: AlpsDescriptor = {
+    id: stateId,
+    type: 'semantic',
+    ...(typeof stateRecord.title === 'string' && stateRecord.title.trim()
+      ? { title: stateRecord.title.trim() }
+      : {}),
+    ...(stateDoc ? { doc: stateDoc } : {}),
+    ...(stateTag ? { tag: stateTag } : {}),
+    ...(stateRefs.length > 0 ? { descriptor: stateRefs } : {}),
+  };
+
+  return { state, semantics, transitions };
+}
+
+/**
+ * Generate an AI prompt from a DOM skeleton, optionally including cross-page context.
+ */
+export function generatePrompt(
+  skeleton: DomSkeleton,
+  urlPattern: string,
+  context?: GenerationContext
+): string {
+  const extractor = new DomSkeletonExtractor();
+  const baseObj = JSON.parse(
+    extractor.serializeForAI(skeleton, { urlPattern, classifier: context?.classifier })
+  ) as Record<string, unknown>;
+
+  if (context && ((context.knownStates && context.knownStates.length > 0) || (context.knownSemantics && context.knownSemantics.length > 0))) {
+    baseObj.knownContext = {
+      ...(context.knownStates && context.knownStates.length > 0
+        ? { knownStates: context.knownStates }
+        : {}),
+      ...(context.knownSemantics && context.knownSemantics.length > 0
+        ? { knownSemantics: context.knownSemantics.slice(0, 60) }
+        : {}),
+    };
+  }
 
   return `${ALPS_EXTRACTION_PROMPT}
 
 ## Input DOM Skeleton
 
 \`\`\`json
-${skeletonJson}
+${JSON.stringify(baseObj, null, 2)}
 \`\`\`
 
 Analyze this page and extract ALPS descriptors.`;
+}
+
+function toPascalCase(input: string): string {
+  const words = input
+    .replace(/[^a-zA-Z0-9]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0) {
+    return 'Page';
+  }
+  const joined = words
+    .map(w => w.charAt(0).toUpperCase() + w.slice(1))
+    .join('');
+  return /^[0-9]/.test(joined) ? `Page${joined}` : joined;
+}
+
+function toCamelCase(input: string): string {
+  const pascal = toPascalCase(input);
+  return pascal.charAt(0).toLowerCase() + pascal.slice(1);
+}
+
+function singularizeSimple(word: string): string {
+  if (word.endsWith('ies') && word.length > 4) {
+    return word.slice(0, -3) + 'y';
+  }
+  if (word.endsWith('ses') || word.endsWith('xes') || word.endsWith('ches') || word.endsWith('shes')) {
+    return word.slice(0, -2);
+  }
+  if (word.endsWith('s') && !word.endsWith('ss') && word.length > 3) {
+    return word.slice(0, -1);
+  }
+  return word;
+}
+
+/**
+ * Derive a readable PascalCase ALPS State ID from a URL pattern.
+ */
+export function deriveStateIdFromPattern(urlPattern: string): string {
+  const segments = urlPattern.split('/').filter(Boolean);
+  if (segments.length === 0) {
+    return 'Home';
+  }
+
+  const last = segments[segments.length - 1];
+  const isDetail = last.includes('{');
+  const staticSegments = segments.filter(s => !s.includes('{'));
+
+  if (staticSegments.length === 0) {
+    return isDetail ? 'ResourceDetail' : 'Home';
+  }
+
+  if (isDetail) {
+    const base = staticSegments.map((s, i) => (i === staticSegments.length - 1 ? singularizeSimple(s) : s));
+    return `${toPascalCase(base.join(' '))}Detail`;
+  }
+
+  return toPascalCase(staticSegments.join(' '));
+}
+
+function inferFormTransitionType(form: FormInfo): 'safe' | 'unsafe' | 'idempotent' {
+  const method = (form.method || 'GET').toUpperCase();
+  if (method === 'GET' || method === 'HEAD') {
+    return 'safe';
+  }
+  if (method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
+    return 'idempotent';
+  }
+  const signalText = `${form.submitText || ''} ${form.heading || ''} ${form.action || ''} ${form.id || ''}`;
+  if (IDEMPOTENT_ACTION_RE.test(signalText)) {
+    return 'idempotent';
+  }
+  if (UNSAFE_ACTION_RE.test(signalText)) {
+    return 'unsafe';
+  }
+  return 'unsafe';
+}
+
+function deriveFormTransitionId(form: FormInfo, type: 'safe' | 'unsafe' | 'idempotent', targetStateId: string): string {
+  const prefix = type === 'safe' ? 'go' : 'do';
+  if (type === 'safe') {
+    return `go${targetStateId}`;
+  }
+  const source = form.id || form.submitText || form.heading || (form.action ? new URL(form.action, 'https://example.com').pathname : targetStateId);
+  const base = toPascalCase(source);
+  if (base.toLowerCase().startsWith('do')) {
+    return `do${base.slice(2) || targetStateId}`;
+  }
+  return `${prefix}${base}`;
+}
+
+function inferSchemaOrgDef(fieldId: string): string | undefined {
+  const lower = fieldId.toLowerCase();
+  if (SCHEMA_ORG_MAP[lower]) {
+    return SCHEMA_ORG_MAP[lower];
+  }
+  for (const [key, def] of Object.entries(SCHEMA_ORG_MAP)) {
+    if (key.length >= 4 && lower.endsWith(key)) {
+      return def;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Build a valid, diagram-ready ALPS document deterministically without AI calls.
+ * Useful as a baseline profile or as structured input for MCP/AI refinement.
+ */
+export function buildHeuristicAlps(
+  pages: DiscoveredPageInput[],
+  edges: SiteEdgeInput[],
+  options: { title?: string; startUrl?: string; classifier?: UrlPatternClassifier } = {}
+): AlpsDocument {
+  const patternToStateId = new Map<string, string>();
+  const usedStateIds = new Set<string>();
+
+  const registerPatternState = (pattern: string): string => {
+    const existing = patternToStateId.get(pattern);
+    if (existing) {
+      return existing;
+    }
+    const base = deriveStateIdFromPattern(pattern);
+    let candidate = base;
+    let counter = 2;
+    while (usedStateIds.has(candidate)) {
+      candidate = `${base}${counter++}`;
+    }
+    usedStateIds.add(candidate);
+    patternToStateId.set(pattern, candidate);
+    return candidate;
+  };
+
+  for (const page of pages) {
+    registerPatternState(page.urlPattern);
+  }
+  for (const edge of edges) {
+    registerPatternState(edge.fromPattern);
+    registerPatternState(edge.toPattern);
+  }
+
+  const semanticsMap = new Map<string, AlpsDescriptor>();
+  const statesMap = new Map<string, AlpsDescriptor>();
+  const transitionsMap = new Map<string, AlpsDescriptor>();
+
+  const ensureSemantic = (rawName: string, detail?: { title?: string; type?: string; required?: boolean; def?: string }): string => {
+    const id = toCamelCase(rawName);
+    if (!semanticsMap.has(id)) {
+      const def = detail?.def ?? inferSchemaOrgDef(id);
+      const docParts: string[] = [];
+      if (detail?.type) {
+        docParts.push(`Input type: ${detail.type}`);
+      }
+      if (detail?.required) {
+        docParts.push('Required');
+      }
+      semanticsMap.set(id, {
+        id,
+        type: 'semantic',
+        ...(detail?.title ? { title: detail.title } : {}),
+        ...(def ? { def } : {}),
+        ...(docParts.length > 0 ? { doc: { value: docParts.join('. ') } } : {}),
+      });
+    }
+    return id;
+  };
+
+  // Pre-index edges by source pattern
+  const edgesBySource = new Map<string, SiteEdgeInput[]>();
+  for (const edge of edges) {
+    const list = edgesBySource.get(edge.fromPattern) ?? [];
+    list.push(edge);
+    edgesBySource.set(edge.fromPattern, list);
+  }
+
+  const classifier = options.classifier;
+
+  for (const page of pages) {
+    const stateId = registerPatternState(page.urlPattern);
+    const stateRefIds: string[] = [];
+    const pushStateRef = (id: string) => {
+      if (!stateRefIds.includes(id)) {
+        stateRefIds.push(id);
+      }
+    };
+
+    // Structured data properties -> semantic fields
+    for (const sd of page.skeleton.structuredData ?? []) {
+      for (const prop of sd.properties.slice(0, 12)) {
+        const semId = ensureSemantic(prop, { def: `https://schema.org/${prop}` });
+        pushStateRef(semId);
+      }
+    }
+
+    // Outgoing navigation links -> safe transitions
+    const outgoingEdges = edgesBySource.get(page.urlPattern) ?? [];
+    for (const edge of outgoingEdges) {
+      if (edge.toPattern === page.urlPattern) {
+        continue;
+      }
+      const targetStateId = registerPatternState(edge.toPattern);
+      const transId = `go${targetStateId}`;
+      if (!transitionsMap.has(transId)) {
+        transitionsMap.set(transId, {
+          id: transId,
+          type: 'safe',
+          rt: `#${targetStateId}`,
+          ...(edge.linkText ? { title: edge.linkText } : {}),
+          doc: { value: `Navigate to ${targetStateId} (${edge.toPattern})` },
+        });
+      }
+      pushStateRef(transId);
+    }
+
+    // Forms -> transitions + semantic inputs
+    for (const form of page.skeleton.forms) {
+      let targetStateId = stateId;
+      if (form.action) {
+        try {
+          const actionPattern = classifier
+            ? classifier.predict(form.action).pattern.pattern
+            : new URL(form.action).pathname;
+          if (patternToStateId.has(actionPattern)) {
+            targetStateId = patternToStateId.get(actionPattern)!;
+          }
+        } catch {
+          // Keep current state as fallback rt
+        }
+      }
+
+      const transType = inferFormTransitionType(form);
+      let transId = deriveFormTransitionId(form, transType, targetStateId);
+      if (transitionsMap.has(transId)) {
+        const existing = transitionsMap.get(transId)!;
+        if (existing.type !== transType || existing.rt !== `#${targetStateId}`) {
+          let suffix = 2;
+          while (transitionsMap.has(`${transId}${suffix}`)) {
+            suffix++;
+          }
+          transId = `${transId}${suffix}`;
+        }
+      }
+
+      const formFieldRefs: AlpsDescriptor[] = [];
+      for (const input of form.inputs) {
+        const semId = ensureSemantic(input.name, {
+          title: input.label || input.placeholder,
+          type: input.type,
+          required: input.required,
+        });
+        pushStateRef(semId);
+        formFieldRefs.push({ href: `#${semId}` });
+      }
+
+      if (!transitionsMap.has(transId)) {
+        const label = form.submitText || form.heading || transId;
+        transitionsMap.set(transId, {
+          id: transId,
+          type: transType,
+          rt: `#${targetStateId}`,
+          title: label,
+          doc: {
+            value: `${form.method || 'GET'} ${form.action || page.urlPattern}`,
+          },
+          ...(formFieldRefs.length > 0 ? { descriptor: formFieldRefs } : {}),
+        });
+      }
+      pushStateRef(transId);
+    }
+
+    statesMap.set(stateId, {
+      id: stateId,
+      type: 'semantic',
+      ...(page.skeleton.title ? { title: page.skeleton.title } : {}),
+      doc: {
+        value: page.skeleton.description || `Page state for ${page.urlPattern}`,
+      },
+      ...(stateRefIds.length > 0
+        ? { descriptor: stateRefIds.map(id => ({ href: `#${id}` })) }
+        : {}),
+    });
+  }
+
+  const docTitle = options.title
+    || (options.startUrl ? `ALPS Profile for ${new URL(options.startUrl).hostname}` : 'Generated ALPS Profile');
+
+  return reconcileAlpsDocument({
+    alps: {
+      title: docTitle,
+      doc: {
+        value: `Auto-generated ALPS profile from website crawl. ${pages.length} unique page pattern(s) analyzed.`,
+      },
+      descriptor: [
+        ...Array.from(semanticsMap.values()),
+        ...Array.from(statesMap.values()),
+        ...Array.from(transitionsMap.values()),
+      ],
+    },
+  });
+}
+
+/**
+ * Reconcile and normalize an ALPS document so that:
+ * - No duplicate top-level descriptor IDs exist (E005)
+ * - Every tag is a space-separated string (E011)
+ * - Every transition has a valid type and rt (E002, E003)
+ * - Every rt target and internal #href reference resolves to a defined descriptor (E004)
+ * - Descriptors are ordered cleanly: semantics -> states -> transitions
+ */
+export function reconcileAlpsDocument(doc: AlpsDocument): AlpsDocument {
+  const rawDescriptors = doc.alps?.descriptor ?? [];
+  const byId = new Map<string, AlpsDescriptor>();
+
+  for (const raw of rawDescriptors) {
+    if (!raw.id) {
+      continue;
+    }
+    const id = raw.id.trim();
+    if (!id) {
+      continue;
+    }
+
+    const normalizedType = raw.type && VALID_DESCRIPTOR_TYPES.has(raw.type)
+      ? raw.type
+      : 'semantic';
+    const tag = normalizeTag(raw.tag);
+    const normalizedDoc = normalizeDoc(raw.doc);
+    const refs = normalizeRefList(raw.descriptor);
+
+    const existing = byId.get(id);
+    if (!existing) {
+      const cleaned: AlpsDescriptor = {
+        id,
+        type: normalizedType,
+        ...(raw.title ? { title: raw.title } : {}),
+        ...(raw.def ? { def: raw.def } : {}),
+        ...(raw.rel ? { rel: raw.rel } : {}),
+        ...(raw.href ? { href: raw.href } : {}),
+        ...(raw.rt ? { rt: raw.rt.startsWith('#') ? raw.rt : `#${raw.rt}` } : {}),
+        ...(normalizedDoc ? { doc: normalizedDoc } : {}),
+        ...(tag ? { tag } : {}),
+        ...(refs ? { descriptor: refs } : {}),
+      };
+      byId.set(id, cleaned);
+    } else if (refs && refs.length > 0) {
+      // Merge nested descriptor references when the same state/transition appears across pages
+      const merged = new Set((existing.descriptor ?? []).map(d => d.href).filter(Boolean));
+      const combined = [...(existing.descriptor ?? [])];
+      for (const ref of refs) {
+        if (ref.href && !merged.has(ref.href)) {
+          merged.add(ref.href);
+          combined.push(ref);
+        }
+      }
+      existing.descriptor = combined;
+    }
+  }
+
+  // Ensure every transition has rt and every referenced #id exists (prevents E002 and E004)
+  const snapshot = Array.from(byId.values());
+  const firstState = snapshot.find(d => (!d.type || d.type === 'semantic') && (d.descriptor?.length ?? 0) > 0)
+    ?? snapshot.find(d => !d.type || d.type === 'semantic');
+
+  for (const desc of snapshot) {
+    const isTransition = desc.type === 'safe' || desc.type === 'unsafe' || desc.type === 'idempotent';
+    if (isTransition) {
+      if (!desc.rt) {
+        desc.rt = `#${firstState?.id ?? 'Home'}`;
+      }
+      const targetId = desc.rt.replace(/^#/, '');
+      if (targetId && !byId.has(targetId)) {
+        byId.set(targetId, {
+          id: targetId,
+          type: 'semantic',
+          doc: { value: 'Referenced target state (not crawled)' },
+        });
+      }
+    }
+
+    for (const child of desc.descriptor ?? []) {
+      if (child.href && child.href.startsWith('#')) {
+        const refId = child.href.slice(1);
+        if (refId && !byId.has(refId)) {
+          byId.set(refId, {
+            id: refId,
+            type: 'semantic',
+          });
+        }
+      }
+    }
+  }
+
+  // Partition into Ontology (fields), Taxonomy (states), Choreography (transitions)
+  const transitions: AlpsDescriptor[] = [];
+  const rtTargets = new Set<string>();
+  for (const desc of byId.values()) {
+    if (desc.type === 'safe' || desc.type === 'unsafe' || desc.type === 'idempotent') {
+      transitions.push(desc);
+      if (desc.rt) {
+        rtTargets.add(desc.rt.replace(/^#/, ''));
+      }
+    }
+  }
+
+  const states: AlpsDescriptor[] = [];
+  const semantics: AlpsDescriptor[] = [];
+  for (const desc of byId.values()) {
+    if (desc.type === 'safe' || desc.type === 'unsafe' || desc.type === 'idempotent') {
+      continue;
+    }
+    const isState = rtTargets.has(desc.id!) || (desc.descriptor && desc.descriptor.length > 0);
+    if (isState) {
+      states.push(desc);
+    } else {
+      semantics.push(desc);
+    }
+  }
+
+  return {
+    alps: {
+      title: doc.alps?.title || 'Generated ALPS Profile',
+      ...(doc.alps?.doc ? { doc: doc.alps.doc } : {}),
+      ...(doc.alps?.link ? { link: doc.alps.link } : {}),
+      descriptor: [...semantics, ...states, ...transitions],
+    },
+  };
 }
 
 /**
@@ -280,19 +891,15 @@ Analyze this page and extract ALPS descriptors.`;
  */
 export class AlpsDescriptorGenerator {
   /**
-   * Generate ALPS descriptors from DOM skeleton.
-   *
-   * @param skeleton - DOM skeleton extracted from HTML
-   * @param urlPattern - URL pattern for this page type
-   * @param callAI - Function to call AI with a prompt and get response
-   * @returns PageDescriptors containing state, semantics, and transitions
+   * Generate ALPS descriptors from DOM skeleton using an AI callback.
    */
   async generate(
     skeleton: DomSkeleton,
     urlPattern: string,
-    callAI: (prompt: string) => Promise<string>
+    callAI: (prompt: string) => Promise<string>,
+    context?: GenerationContext
   ): Promise<PageDescriptors> {
-    const prompt = generatePrompt(skeleton, urlPattern);
+    const prompt = generatePrompt(skeleton, urlPattern, context);
     const aiResponse = await callAI(prompt);
     return parseAIResponse(aiResponse);
   }
