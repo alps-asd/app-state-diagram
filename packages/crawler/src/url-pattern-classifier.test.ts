@@ -152,6 +152,30 @@ describe('UrlPatternClassifier', () => {
       expect(fukuoka.pattern.pattern).toBe('/regions/{slug}');
       expect(fukuoka.isNewPattern).toBe(false);
     });
+
+    it('keeps /shop/cart and /shop/checkout separate and generalizes .html dynamic segments', () => {
+      const classifier = new UrlPatternClassifier();
+
+      expect(classifier.classify('https://example.com/shop/cart').pattern.pattern).toBe('/shop/cart');
+      expect(classifier.classify('https://example.com/shop/checkout').pattern.pattern).toBe('/shop/checkout');
+
+      const article1 = classifier.classify('https://example.com/articles/123.html');
+      expect(article1.pattern.pattern).toBe('/articles/{id}.html');
+      expect(article1.params).toEqual({ id: '123' });
+
+      const article2 = classifier.classify('https://example.com/articles/456.html');
+      expect(article2.isNewPattern).toBe(false);
+      expect(article2.params).toEqual({ id: '456' });
+    });
+
+    it('keeps static root routes separate even after a root dynamic slug registers', () => {
+      const classifier = new UrlPatternClassifier();
+
+      expect(classifier.classify('https://example.com/how-to-use-alps').pattern.pattern).toBe('/{slug}');
+      const about = classifier.classify('https://example.com/company');
+      expect(about.pattern.pattern).toBe('/company');
+      expect(about.isNewPattern).toBe(true);
+    });
   });
 
   describe('predict() non-mutating behavior', () => {

@@ -513,6 +513,28 @@ describe('MCP Handler Functions', () => {
       expect(ftp.content[0].text).toContain('Unsupported URL protocol');
     });
 
+    it('should validate max_depth, max_pages, and exclude_patterns ranges', async () => {
+      const badDepth = await handleCrawlAndExtract({ url: 'https://example.com', max_depth: -1 });
+      expect(badDepth.isError).toBe(true);
+      expect(badDepth.content[0].text).toContain('max_depth');
+
+      const hugeDepth = await handleCrawlAndExtract({ url: 'https://example.com', max_depth: 99 });
+      expect(hugeDepth.isError).toBe(true);
+      expect(hugeDepth.content[0].text).toContain('max_depth');
+
+      const badPages = await handleCrawlAndExtract({ url: 'https://example.com', max_pages: 0 });
+      expect(badPages.isError).toBe(true);
+      expect(badPages.content[0].text).toContain('max_pages');
+
+      const hugePages = await handleCrawlAndExtract({ url: 'https://example.com', max_pages: 500 });
+      expect(hugePages.isError).toBe(true);
+      expect(hugePages.content[0].text).toContain('max_pages');
+
+      const badExcludes = await handleCrawlAndExtract({ url: 'https://example.com', exclude_patterns: [123] });
+      expect(badExcludes.isError).toBe(true);
+      expect(badExcludes.content[0].text).toContain('exclude_patterns');
+    });
+
     it('should return error when no page could be crawled', async () => {
       const result = await handleCrawlAndExtract(
         { url: 'https://example.com' },

@@ -48,6 +48,8 @@ export {
 } from './alps-descriptor-generator.js';
 export { type AlpsDescriptor, type AlpsDocument, type AlpsLink } from './types.js';
 
+import * as dns from 'node:dns/promises';
+import * as net from 'node:net';
 import {
   UrlPatternClassifier,
   UrlPattern,
@@ -71,6 +73,8 @@ export interface FrontierEntry {
 export interface ResumeState {
   visitedUrls?: string[];
   frontierQueue?: Array<string | FrontierEntry>;
+  /** Effective crawl hostname to restore (preserves cross-host startUrl redirects) */
+  scopeHost?: string;
 }
 
 export interface FetchedPage {
@@ -99,6 +103,10 @@ export interface DiscoverOptions {
   delayMs?: number;
   /** Timeout in milliseconds for defaultFetchHtml (default: 15000) */
   timeoutMs?: number;
+  /** Overall crawl time budget in milliseconds (default: 60000) */
+  maxDurationMs?: number;
+  /** Allow fetching localhost / private IP targets in defaultFetchHtml (default: false) */
+  allowPrivateNetwork?: boolean;
   /** Threshold of sibling segments before generalizing to {slug} (default: 4) */
   slugThreshold?: number;
   /** Optional handover state from a previous crawl session */
@@ -155,6 +163,8 @@ export interface FailedUrl {
 
 export interface DiscoveryResult {
   startUrl: string;
+  /** Effective crawl hostname (reflects any startUrl redirect) */
+  scopeHost: string;
   pages: DiscoveredPage[];
   edges: SiteEdge[];
   patterns: UrlPattern[];
@@ -172,6 +182,8 @@ export interface DiscoveryResult {
 export interface CrawlResult {
   /** Generated and reconciled ALPS document */
   alps: AlpsDocument;
+  /** Effective crawl hostname (for handover resumeState) */
+  scopeHost: string;
   /** Crawl statistics */
   stats: {
     totalUrls: number;
@@ -191,43 +203,42 @@ export interface CrawlResult {
 }
 
 const STATIC_ASSET_EXT_RE = /\.(?:png|jpe?g|gif|svg|webp|ico|bmp|avif|css|m?js|map|pdf|zip|tar|gz|tgz|rar|7z|mp3|mp4|webm|ogg|wav|woff2?|ttf|eot|otf|xml|json|csv|txt)$/i;
-const REGEX_META_RE = /[\\^$+()[\]{}|]/;
 const MAX_HTML_BYTES = 5 * 1024 * 1024;
+const MAX_REDIRECTS = 5;
 
 /**
- * Compile an exclude pattern (glob string, regex literal string, or RegExp) into a RegExp.
+ * Compile an exclude pattern (glob string, anchored regex string, or RegExp) into a stateless RegExp.
  */
 export function compileExcludePattern(pattern: string | RegExp): RegExp {
   if (pattern instanceof RegExp) {
-    return pattern;
+    // Strip stateful g/y flags so repeated .test() calls are independent
+    const flags = pattern.flags.replace(/[gy]/g, '');
+    return new RegExp(pattern.source, flags);
   }
   const trimmed = pattern.trim();
 
-  // Explicit /regex/flags syntax
-  if (trimmed.length >= 2 && trimmed.startsWith('/') && trimmed.lastIndexOf('/') > 0) {
-    const lastSlash = trimmed.lastIndexOf('/');
-    const body = trimmed.slice(1, lastSlash);
-    const flags = trimmed.slice(lastSlash + 1);
-    if (/^[gimsuy]*$/.test(flags) && (REGEX_META_RE.test(body) || flags.length > 0)) {
-      return new RegExp(body, flags);
+  // Support anchored regex strings (e.g. "^https://example\\.com/admin/.*$")
+  if (trimmed.startsWith('^') || trimmed.endsWith('$')) {
+    try {
+      return new RegExp(trimmed);
+    } catch {
+      // Fall through to safe literal/glob escaping
     }
   }
 
-  // Treat strings containing regex metacharacters (without glob wildcards) as RegExp
-  if (REGEX_META_RE.test(trimmed) && !trimmed.includes('*')) {
-    return new RegExp(trimmed);
-  }
+  const hasWildcard = trimmed.includes('*') || trimmed.includes('?');
+  const normalizedPath = !hasWildcard && trimmed.length > 1 && trimmed.endsWith('/')
+    ? trimmed.slice(0, -1)
+    : trimmed;
 
-  // Glob conversion: escape regex specials except * and ?
-  const escaped = trimmed
+  // Glob conversion: escape all regex metacharacters except * and ?
+  const escaped = normalizedPath
     .replace(/[.+^${}()|[\]\\]/g, '\\$&')
     .replace(/\*\*/g, '.*')
     .replace(/\*/g, '.*')
     .replace(/\?/g, '.');
 
-  if (trimmed.startsWith('/')) {
-    // Match pathname prefix/glob against full URL or pathname
-    const hasWildcard = trimmed.includes('*') || trimmed.includes('?');
+  if (normalizedPath.startsWith('/')) {
     return hasWildcard
       ? new RegExp(`(?:^|://[^/]+)${escaped}(?:$|[?#])`)
       : new RegExp(`(?:^|://[^/]+)${escaped}(?:$|/|[?#])`);
@@ -237,54 +248,184 @@ export function compileExcludePattern(pattern: string | RegExp): RegExp {
 }
 
 /**
- * Default HTML fetcher using Node 20+ built-in fetch with timeout, HTML Content-Type validation
- * and a 5 MB body limit.
+ * Return true if an IPv4 or IPv6 address belongs to a private, loopback, or link-local range.
  */
-export async function defaultFetchHtml(url: string, timeoutMs = 15000): Promise<FetchedPage> {
+export function isPrivateIpAddress(ip: string): boolean {
+  const clean = ip.replace(/^\[|\]$/g, '').toLowerCase();
+  if (clean.startsWith('::ffff:')) {
+    return isPrivateIpAddress(clean.slice(7));
+  }
+  const version = net.isIP(clean);
+  if (version === 4) {
+    const parts = clean.split('.').map(Number);
+    const [a, b] = parts;
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      a >= 224
+    );
+  }
+  if (version === 6) {
+    return (
+      clean === '::' ||
+      clean === '::1' ||
+      clean.startsWith('fc') ||
+      clean.startsWith('fd') ||
+      clean.startsWith('fe8') ||
+      clean.startsWith('fe9') ||
+      clean.startsWith('fea') ||
+      clean.startsWith('feb')
+    );
+  }
+  return false;
+}
+
+async function assertSafeFetchTarget(url: string, allowPrivateNetwork: boolean): Promise<void> {
+  const parsed = new URL(url);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`Unsupported URL protocol: ${parsed.protocol}`);
+  }
+  if (allowPrivateNetwork) {
+    return;
+  }
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) {
+    throw new Error(`Blocked private network host: ${parsed.hostname}`);
+  }
+  if (net.isIP(host)) {
+    if (isPrivateIpAddress(host)) {
+      throw new Error(`Blocked private network address: ${parsed.hostname}`);
+    }
+    return;
+  }
+  try {
+    const resolved = await dns.lookup(host, { all: true });
+    for (const entry of resolved) {
+      if (isPrivateIpAddress(entry.address)) {
+        throw new Error(`Blocked private network address: ${parsed.hostname} (${entry.address})`);
+      }
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Blocked private network')) {
+      throw error;
+    }
+    // Let fetch report DNS/network errors consistently
+  }
+}
+
+/**
+ * Decode an HTML byte buffer honoring Content-Type charset and <meta charset> declarations.
+ */
+export function decodeHtmlBuffer(bytes: Uint8Array, contentType = ''): string {
+  let charset = contentType.match(/charset\s*=\s*["']?([^"';\s]+)/i)?.[1]?.trim();
+
+  if (!charset) {
+    const headAscii = new TextDecoder('latin1').decode(bytes.subarray(0, 4096));
+    charset =
+      headAscii.match(/<meta[^>]+charset\s*=\s*["']?([^"';\s/>]+)/i)?.[1]?.trim() ??
+      headAscii.match(/<meta[^>]+http-equiv\s*=\s*["']?content-type["']?[^>]+content\s*=\s*["'][^"']*charset\s*=\s*([^"';\s]+)/i)?.[1]?.trim();
+  }
+
+  if (charset) {
+    try {
+      return new TextDecoder(charset).decode(bytes);
+    } catch {
+      // Unsupported charset label; fall back to UTF-8
+    }
+  }
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
+/**
+ * Default HTML fetcher using Node 20+ built-in fetch with SSRF validation on every redirect hop,
+ * timeout, HTML Content-Type validation, charset decoding, and a 5 MB body limit.
+ */
+export async function defaultFetchHtml(
+  url: string,
+  timeoutMs = 15000,
+  options: { allowPrivateNetwork?: boolean } = {}
+): Promise<FetchedPage> {
+  const allowPrivateNetwork = options.allowPrivateNetwork ?? false;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(url, {
-      signal: controller.signal,
-      redirect: 'follow',
-      headers: {
-        'User-Agent': '@alps-asd/crawler/0.1.0 (+https://github.com/alps-asd/app-state-diagram)',
-        Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
-      },
-    });
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status} ${response.statusText}`);
+    let currentUrl = url;
+    for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
+      await assertSafeFetchTarget(currentUrl, allowPrivateNetwork);
+      const response = await fetch(currentUrl, {
+        signal: controller.signal,
+        redirect: 'manual',
+        headers: {
+          'User-Agent': '@alps-asd/crawler/0.1.0 (+https://github.com/alps-asd/app-state-diagram)',
+          Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
+        },
+      });
+
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('location');
+        if (!location) {
+          throw new Error(`HTTP ${response.status} redirect without Location header`);
+        }
+        if (redirects === MAX_REDIRECTS) {
+          throw new Error(`Too many redirects (>${MAX_REDIRECTS})`);
+        }
+        await response.body?.cancel();
+        currentUrl = new URL(location, currentUrl).href;
+        continue;
+      }
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status} ${response.statusText}`);
+      }
+      const contentType = response.headers.get('content-type') || '';
+      if (contentType && !/text\/html|application\/xhtml\+xml/i.test(contentType)) {
+        throw new Error(`Unsupported Content-Type: ${contentType}`);
+      }
+      const contentLength = Number(response.headers.get('content-length'));
+      if (Number.isFinite(contentLength) && contentLength > MAX_HTML_BYTES) {
+        await response.body?.cancel();
+        throw new Error(`Response body exceeds ${MAX_HTML_BYTES} bytes`);
+      }
+      const bytes = await readBytesWithLimit(response, MAX_HTML_BYTES);
+      return { html: decodeHtmlBuffer(bytes, contentType), url: response.url || currentUrl };
     }
-    const contentType = response.headers.get('content-type') || '';
-    if (contentType && !/text\/html|application\/xhtml\+xml/i.test(contentType)) {
-      throw new Error(`Unsupported Content-Type: ${contentType}`);
-    }
-    return { html: await readTextWithLimit(response, MAX_HTML_BYTES), url: response.url || url };
+    throw new Error(`Too many redirects (>${MAX_REDIRECTS})`);
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function readTextWithLimit(response: Response, maxBytes: number): Promise<string> {
+async function readBytesWithLimit(response: Response, maxBytes: number): Promise<Uint8Array> {
   if (!response.body) {
-    return '';
+    return new Uint8Array(0);
   }
   const reader = response.body.getReader();
-  const decoder = new TextDecoder();
+  const chunks: Uint8Array[] = [];
   let received = 0;
-  let text = '';
   for (;;) {
     const { done, value } = await reader.read();
     if (done) {
-      return text + decoder.decode();
+      break;
     }
     received += value.byteLength;
     if (received > maxBytes) {
       await reader.cancel();
       throw new Error(`Response body exceeds ${maxBytes} bytes`);
     }
-    text += decoder.decode(value, { stream: true });
+    chunks.push(value);
   }
+  const combined = new Uint8Array(received);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return combined;
 }
 
 function errorMessage(error: unknown): string {
@@ -317,19 +458,21 @@ export class AlpsCrawler {
       maxPatterns = 30,
       excludePatterns = [],
       timeoutMs = 15000,
+      maxDurationMs = 60000,
+      allowPrivateNetwork = false,
       delayMs = 0,
       slugThreshold,
       resumeState,
       onProgress,
     } = options;
 
-    const fetchHtml = options.fetchHtml ?? ((url: string) => defaultFetchHtml(url, timeoutMs));
+    const fetchHtml = options.fetchHtml ?? ((url: string) => defaultFetchHtml(url, timeoutMs, { allowPrivateNetwork }));
     const compiledExcludes = excludePatterns.map(compileExcludePattern);
     const urlClassifier = new UrlPatternClassifier({ slugThreshold });
 
     const normalizedStart = normalizeCrawlUrl(startUrl);
-    // Follows the start URL's redirect (e.g. example.com -> www.example.com)
-    let scopeHost = new URL(normalizedStart).hostname;
+    // Follows the start URL's redirect (e.g. example.com -> www.example.com) and restores it on resume
+    let scopeHost = resumeState?.scopeHost || new URL(normalizedStart).hostname;
 
     const visitedUrls = new Set<string>(
       (resumeState?.visitedUrls ?? []).map(u => {
@@ -391,11 +534,13 @@ export class AlpsCrawler {
     const redirects = new Map<string, string>();
     const failedUrls: FailedUrl[] = [];
     let fetchedPages = 0;
+    const crawlStartTime = Date.now();
 
     while (
       frontierQueue.length > 0 &&
       fetchedPages < maxPages &&
-      pages.length < maxPatterns
+      pages.length < maxPatterns &&
+      Date.now() - crawlStartTime < maxDurationMs
     ) {
       const entry = frontierQueue.shift()!;
       const { url, depth } = entry;
@@ -489,7 +634,8 @@ export class AlpsCrawler {
           continue;
         }
         pageLinks.push({ fromPattern, href: link.url, linkText: link.text, type: link.type });
-        if (depth + 1 <= maxDepth) {
+        // Do not auto-GET action links (e.g. /logout, /items/5/delete, data-method="delete")
+        if (link.type !== 'action' && depth + 1 <= maxDepth) {
           enqueue(link.url, depth + 1);
         }
       }
@@ -511,6 +657,7 @@ export class AlpsCrawler {
 
     return {
       startUrl: normalizedStart,
+      scopeHost,
       pages,
       edges,
       patterns: urlClassifier.getPatterns(),
@@ -647,6 +794,7 @@ export class AlpsCrawler {
 
     return {
       alps,
+      scopeHost: discovery.scopeHost,
       stats: {
         totalUrls: discovery.visitedUrls.length,
         uniquePatterns: discovery.pages.length,

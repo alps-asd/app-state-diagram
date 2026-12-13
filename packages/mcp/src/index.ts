@@ -955,6 +955,7 @@ export interface CrawlerModuleLike {
       startUrl: string;
       maxDepth?: number;
       maxPages?: number;
+      maxDurationMs?: number;
       excludePatterns?: string[];
       fetchHtml?: (url: string) => Promise<string>;
     }): Promise<{
@@ -1038,13 +1039,38 @@ export async function handleCrawlAndExtract(
   }
 ) {
   const url = args?.url as string | undefined;
-  const maxDepth = (args?.max_depth as number | undefined) ?? 3;
-  const maxPages = (args?.max_pages as number | undefined) ?? 20;
-  const excludePatterns = (args?.exclude_patterns as string[] | undefined) ?? [];
+  const maxDepth = args?.max_depth ?? 3;
+  const maxPages = args?.max_pages ?? 20;
+  const excludePatterns = args?.exclude_patterns ?? [];
 
   if (!url) {
     return {
       content: [{ type: "text", text: "Error: url is required" }],
+      isError: true,
+    };
+  }
+
+  if (typeof maxDepth !== "number" || !Number.isInteger(maxDepth) || maxDepth < 0 || maxDepth > 10) {
+    return {
+      content: [{ type: "text", text: "Error: max_depth must be an integer between 0 and 10" }],
+      isError: true,
+    };
+  }
+
+  if (typeof maxPages !== "number" || !Number.isInteger(maxPages) || maxPages < 1 || maxPages > 100) {
+    return {
+      content: [{ type: "text", text: "Error: max_pages must be an integer between 1 and 100" }],
+      isError: true,
+    };
+  }
+
+  if (
+    !Array.isArray(excludePatterns) ||
+    excludePatterns.length > 50 ||
+    excludePatterns.some(p => typeof p !== "string")
+  ) {
+    return {
+      content: [{ type: "text", text: "Error: exclude_patterns must be an array of up to 50 strings" }],
       isError: true,
     };
   }
@@ -1073,6 +1099,7 @@ export async function handleCrawlAndExtract(
       startUrl: url,
       maxDepth,
       maxPages,
+      maxDurationMs: 30000,
       excludePatterns,
       fetchHtml: deps?.fetchHtml,
     });

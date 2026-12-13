@@ -48,6 +48,7 @@ const DAY_RE = /^(0?[1-9]|[12]\d|3[01])$/;
 const NUMERIC_RE = /^\d+$/;
 const HEX_ID_RE = /^[0-9a-f]{16,}$/i;
 const PREFIXED_ID_RE = /^([a-zA-Z]{1,4}[_-])(\d+)$/;
+const PAGE_EXT_RE = /^(.+)(\.(?:html?|php|aspx))$/i;
 
 /**
  * Parent segments whose immediate child is typically an entity identifier/slug
@@ -71,6 +72,10 @@ const STATIC_ACTION_KEYWORDS = new Set([
   'list', 'detail', 'details', 'edit', 'new', 'create', 'update', 'delete', 'remove',
   'add', 'submit', 'all', 'top', 'popular', 'recent', 'latest', 'archive', 'archives',
   'feed', 'rss', 'sitemap', 'export', 'import', 'download', 'upload', 'callback',
+  'cart', 'checkout', 'order', 'orders', 'account', 'dashboard', 'billing', 'payment',
+  'payments', 'shipping', 'wishlist', 'favorites', 'bookmarks', 'pricing', 'features',
+  'plans', 'faq', 'support', 'privacy', 'terms', 'legal', 'status', 'docs', 'guide',
+  'blog', 'news', 'profile', 'profiles', 'preferences',
 ]);
 
 const YEAR_PARENTS = new Set(['archive', 'archives', 'year', 'blog', 'news', 'posts', 'articles']);
@@ -222,13 +227,19 @@ export class UrlPatternClassifier {
         continue;
       }
 
+      const segments = pattern.pattern.split('/').filter(Boolean);
+      const isRootSlug = segments.length === 1 && segments[0] === '{slug}';
       const params: Record<string, string> = {};
       let collidesWithStaticKeyword = false;
       pattern.params.forEach((paramName, index) => {
         const value = match[index + 1];
         params[paramName] = value;
-        if (paramName.replace(/\d+$/, '') === 'slug' && STATIC_ACTION_KEYWORDS.has(value.toLowerCase())) {
-          collidesWithStaticKeyword = true;
+        if (paramName.replace(/\d+$/, '') === 'slug') {
+          if (STATIC_ACTION_KEYWORDS.has(value.toLowerCase())) {
+            collidesWithStaticKeyword = true;
+          } else if (isRootSlug && !this.isRootDynamicSlug(value)) {
+            collidesWithStaticKeyword = true;
+          }
         }
       });
 
@@ -236,7 +247,6 @@ export class UrlPatternClassifier {
         continue;
       }
 
-      const segments = pattern.pattern.split('/').filter(Boolean);
       const staticCount = segments.filter(s => !s.includes('{')).length;
       const specificity = staticCount * 10 - pattern.params.length;
 
@@ -303,7 +313,61 @@ export class UrlPatternClassifier {
     };
   }
 
+  private isRootDynamicSlug(segment: string): boolean {
+    const hasMultiHyphen = (segment.match(/-/g) || []).length >= 2;
+    const hasMixedAlnumWithSep = /[a-zA-Z]/.test(segment) && /\d/.test(segment) && /[-_]/.test(segment);
+    return /^[a-zA-Z0-9_-]+$/.test(segment) && (hasMultiHyphen || hasMixedAlnumWithSep);
+  }
+
   private classifySegment(
+    segment: string,
+    index: number,
+    prevSegment: string | null,
+    nextSegment: string | null,
+    prevParamKind: string | null,
+    prefixKey: string,
+    usedParams: Set<string>,
+    recordSiblings: boolean
+  ): SegmentToken {
+    const extMatch = segment.match(PAGE_EXT_RE);
+    if (extMatch) {
+      const [, stem, ext] = extMatch;
+      const inner = this.classifySegmentCore(
+        stem,
+        index,
+        prevSegment,
+        nextSegment,
+        prevParamKind,
+        prefixKey,
+        usedParams,
+        recordSiblings
+      );
+      if (inner.paramName) {
+        return {
+          template: `${inner.template}${ext}`,
+          regexPart: `${inner.regexPart}${escapeRegex(ext)}`,
+          paramName: inner.paramName,
+        };
+      }
+      return {
+        template: segment,
+        regexPart: escapeRegex(segment),
+      };
+    }
+
+    return this.classifySegmentCore(
+      segment,
+      index,
+      prevSegment,
+      nextSegment,
+      prevParamKind,
+      prefixKey,
+      usedParams,
+      recordSiblings
+    );
+  }
+
+  private classifySegmentCore(
     segment: string,
     index: number,
     prevSegment: string | null,

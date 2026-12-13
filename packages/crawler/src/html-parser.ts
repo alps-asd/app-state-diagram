@@ -31,20 +31,31 @@ const NON_VISIBLE_TEXT_TAGS = new Set(['script', 'style', 'noscript', 'template'
 /** Elements opened below this depth become leaves, so tree walkers can recurse safely (browsers cap at 512 too). */
 const MAX_NESTING_DEPTH = 512;
 
-const NAMED_ENTITIES: Record<string, string> = {
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-  nbsp: ' ',
-  ndash: '–',
-  mdash: '—',
-  copy: '©',
-  reg: '®',
-  trade: '™',
-  hellip: '…',
-};
+const NAMED_ENTITIES = new Map<string, string>([
+  ['amp', '&'],
+  ['lt', '<'],
+  ['gt', '>'],
+  ['quot', '"'],
+  ['apos', "'"],
+  ['nbsp', ' '],
+  ['ndash', '–'],
+  ['mdash', '—'],
+  ['copy', '©'],
+  ['reg', '®'],
+  ['trade', '™'],
+  ['hellip', '…'],
+  ['yen', '¥'],
+  ['euro', '€'],
+  ['pound', '£'],
+  ['cent', '¢'],
+  ['laquo', '«'],
+  ['raquo', '»'],
+  ['bull', '•'],
+  ['middot', '·'],
+  ['times', '×'],
+  ['divide', '÷'],
+  ['deg', '°'],
+]);
 
 /**
  * Decode common named and numeric HTML entities.
@@ -62,7 +73,7 @@ export function decodeHtmlEntities(input: string): string {
       const code = parseInt(entity.slice(1), 10);
       return Number.isFinite(code) ? safeFromCodePoint(code, match) : match;
     }
-    const named = NAMED_ENTITIES[entity.toLowerCase()];
+    const named = NAMED_ENTITIES.get(entity.toLowerCase());
     return named !== undefined ? named : match;
   });
 }
@@ -146,11 +157,14 @@ export function parseHtml(html: string): HtmlElementNode {
       continue;
     }
 
-    // Opening tag: <tagName ...>
+    // Opening tag: <tagName ...> (HTML tag names must start with an ASCII letter)
     const nameStart = lt + 1;
     let nameEnd = nameStart;
-    while (nameEnd < len && /[a-zA-Z0-9:-]/.test(html[nameEnd])) {
-      nameEnd++;
+    if (nameStart < len && /[a-zA-Z]/.test(html[nameStart])) {
+      nameEnd = nameStart + 1;
+      while (nameEnd < len && /[a-zA-Z0-9:-]/.test(html[nameEnd])) {
+        nameEnd++;
+      }
     }
 
     if (nameEnd === nameStart) {
@@ -211,9 +225,15 @@ function pushText(parent: HtmlElementNode, raw: string): void {
   if (!raw) {
     return;
   }
+  const decoded = decodeHtmlEntities(raw);
+  const last = parent.children[parent.children.length - 1];
+  if (last && last.type === 'text') {
+    last.value += decoded;
+    return;
+  }
   parent.children.push({
     type: 'text',
-    value: decodeHtmlEntities(raw),
+    value: decoded,
   });
 }
 

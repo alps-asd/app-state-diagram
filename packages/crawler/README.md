@@ -109,6 +109,7 @@ const nextPass = await crawler.discover({
   resumeState: {
     visitedUrls: firstPass.visitedUrls,
     frontierQueue: firstPass.frontierQueue,
+    scopeHost: firstPass.scopeHost,
   },
 });
 ```
@@ -150,8 +151,10 @@ const prompt = generatePrompt(skeleton, match.pattern.pattern, { classifier });
 | `fetchHtml` | `(url: string) => Promise<string \| FetchedPage>` | built-in `fetch` | Custom HTML fetcher (e.g. with auth cookies or headless browser). Return `{ html, url }` with the final URL when the fetcher follows redirects, so relative links resolve against the page that was served |
 | `delayMs` | `number` | `0` | Delay in ms between HTTP fetches |
 | `timeoutMs` | `number` | `15000` | Timeout in ms for the default fetcher |
+| `maxDurationMs` | `number` | `60000` | Overall crawl time budget in ms |
+| `allowPrivateNetwork` | `boolean` | `false` | Allow localhost / private IP targets in `defaultFetchHtml` (blocked by default for SSRF safety) |
 | `slugThreshold` | `number` | `4` | Distinct non-root sibling count before `{slug}` promotion |
-| `resumeState` | `ResumeState` | — | `{ visitedUrls, frontierQueue }` of an earlier `DiscoveryResult` for handover continuation |
+| `resumeState` | `ResumeState` | — | `{ visitedUrls, frontierQueue, scopeHost }` of an earlier `DiscoveryResult` for handover continuation |
 | `onProgress` | `(status: CrawlProgress) => void` | — | Progress callback |
 | `callAI` (`CrawlOptions`) | `(prompt: string) => Promise<string>` | — | Optional LLM callback; omits for deterministic heuristic ALPS |
 | `title` (`CrawlOptions`) | `string` | hostname-based | Title for the generated ALPS document |
@@ -182,8 +185,10 @@ pnpm --filter @alps-asd/mcp build
 
 ## Development
 
+On a clean checkout, build the workspace first so tests can import `@alps-asd/app-state-diagram`:
+
 ```bash
-pnpm --filter @alps-asd/crawler build
+pnpm build
 pnpm --filter @alps-asd/crawler test
 pnpm --filter @alps-asd/crawler test:coverage
 ```

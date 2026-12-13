@@ -47,33 +47,33 @@ export interface SiteEdgeInput {
 const VALID_TRANSITION_TYPES = new Set(['safe', 'unsafe', 'idempotent']);
 const VALID_DESCRIPTOR_TYPES = new Set(['semantic', 'safe', 'unsafe', 'idempotent']);
 
-const SCHEMA_ORG_MAP: Record<string, string> = {
-  id: 'https://schema.org/identifier',
-  identifier: 'https://schema.org/identifier',
-  email: 'https://schema.org/email',
-  mail: 'https://schema.org/email',
-  phone: 'https://schema.org/telephone',
-  tel: 'https://schema.org/telephone',
-  telephone: 'https://schema.org/telephone',
-  name: 'https://schema.org/name',
-  username: 'https://schema.org/name',
-  fullname: 'https://schema.org/name',
-  title: 'https://schema.org/title',
-  description: 'https://schema.org/description',
-  url: 'https://schema.org/url',
-  price: 'https://schema.org/price',
-  quantity: 'https://schema.org/quantity',
-  qty: 'https://schema.org/quantity',
-  date: 'https://schema.org/dateCreated',
-  address: 'https://schema.org/address',
-  query: 'https://schema.org/query',
-  q: 'https://schema.org/query',
-  search: 'https://schema.org/query',
-  keyword: 'https://schema.org/keywords',
-  category: 'https://schema.org/category',
-};
+const SCHEMA_ORG_MAP = new Map<string, string>([
+  ['id', 'https://schema.org/identifier'],
+  ['identifier', 'https://schema.org/identifier'],
+  ['email', 'https://schema.org/email'],
+  ['mail', 'https://schema.org/email'],
+  ['phone', 'https://schema.org/telephone'],
+  ['tel', 'https://schema.org/telephone'],
+  ['telephone', 'https://schema.org/telephone'],
+  ['name', 'https://schema.org/name'],
+  ['username', 'https://schema.org/name'],
+  ['fullname', 'https://schema.org/name'],
+  ['title', 'https://schema.org/title'],
+  ['description', 'https://schema.org/description'],
+  ['url', 'https://schema.org/url'],
+  ['price', 'https://schema.org/price'],
+  ['quantity', 'https://schema.org/quantity'],
+  ['qty', 'https://schema.org/quantity'],
+  ['date', 'https://schema.org/dateCreated'],
+  ['address', 'https://schema.org/address'],
+  ['query', 'https://schema.org/query'],
+  ['q', 'https://schema.org/query'],
+  ['search', 'https://schema.org/query'],
+  ['keyword', 'https://schema.org/keywords'],
+  ['category', 'https://schema.org/category'],
+]);
 
-const IDEMPOTENT_ACTION_RE = /\b(update|edit|save|modify|delete|remove|destroy|cancel|unsubscribe|put|patch)\b/i;
+const IDEMPOTENT_ACTION_RE = /\b(update|edit|save|modify|delete|remove|destroy|cancel|unsubscribe|logout|signout|put|patch)\b/i;
 const UNSAFE_ACTION_RE = /\b(create|add|new|submit|post|register|signup|buy|checkout|order|request|send|pay|book|subscribe)\b/i;
 
 /**
@@ -261,10 +261,25 @@ function normalizeDoc(doc: unknown): AlpsDescriptor['doc'] {
   return undefined;
 }
 
+function isExternalRef(ref: string): boolean {
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(ref)) {
+    return true;
+  }
+  const hashIdx = ref.indexOf('#');
+  return hashIdx > 0 || ref.includes('/');
+}
+
+function normalizeRef(ref: string): string {
+  const clean = ref.trim();
+  if (clean.startsWith('#') || isExternalRef(clean)) {
+    return clean;
+  }
+  return `#${clean}`;
+}
+
 function normalizeRt(rt: unknown, fallbackStateId: string): string {
   if (typeof rt === 'string' && rt.trim()) {
-    const clean = rt.trim();
-    return clean.startsWith('#') ? clean : `#${clean}`;
+    return normalizeRef(rt);
   }
   return `#${fallbackStateId}`;
 }
@@ -273,18 +288,30 @@ function normalizeRefList(refs: unknown): AlpsDescriptor[] | undefined {
   if (!Array.isArray(refs)) {
     return undefined;
   }
-  const seen = new Set<string>();
+  const seenHrefs = new Set<string>();
+  const seenIds = new Set<string>();
   const normalized: AlpsDescriptor[] = [];
   for (const item of refs) {
     if (!item || typeof item !== 'object') {
       continue;
     }
-    const rawHref = (item as { href?: unknown }).href;
-    if (typeof rawHref === 'string' && rawHref.trim()) {
-      const href = rawHref.trim().startsWith('#') ? rawHref.trim() : `#${rawHref.trim()}`;
-      if (!seen.has(href)) {
-        seen.add(href);
+    const record = item as AlpsDescriptor & { href?: unknown; id?: unknown };
+    if (typeof record.href === 'string' && record.href.trim()) {
+      const href = normalizeRef(record.href);
+      if (!seenHrefs.has(href)) {
+        seenHrefs.add(href);
         normalized.push({ href });
+      }
+      continue;
+    }
+    if (typeof record.id === 'string' && record.id.trim()) {
+      const id = record.id.trim();
+      if (!seenIds.has(id)) {
+        seenIds.add(id);
+        normalized.push({
+          ...record,
+          id,
+        });
       }
     }
   }
@@ -386,8 +413,8 @@ export function parseAIResponse(aiResponse: string): PageDescriptors {
   // Merge existing state.descriptor refs with extracted semantics and transitions
   const stateRefSet = new Set<string>();
   const stateRefs: AlpsDescriptor[] = [];
-  const pushRef = (id: string) => {
-    const href = id.startsWith('#') ? id : `#${id}`;
+  const pushRef = (idOrHref: string) => {
+    const href = normalizeRef(idOrHref);
     if (!stateRefSet.has(href)) {
       stateRefSet.add(href);
       stateRefs.push({ href });
@@ -397,6 +424,8 @@ export function parseAIResponse(aiResponse: string): PageDescriptors {
   for (const existing of normalizeRefList(stateRecord.descriptor) ?? []) {
     if (existing.href) {
       pushRef(existing.href);
+    } else if (existing.id) {
+      stateRefs.push(existing);
     }
   }
   for (const semantic of semantics) {
@@ -558,10 +587,11 @@ function deriveFormTransitionId(form: FormInfo, type: 'safe' | 'unsafe' | 'idemp
 
 function inferSchemaOrgDef(fieldId: string): string | undefined {
   const lower = fieldId.toLowerCase();
-  if (SCHEMA_ORG_MAP[lower]) {
-    return SCHEMA_ORG_MAP[lower];
+  const direct = SCHEMA_ORG_MAP.get(lower);
+  if (direct) {
+    return direct;
   }
-  for (const [key, def] of Object.entries(SCHEMA_ORG_MAP)) {
+  for (const [key, def] of SCHEMA_ORG_MAP.entries()) {
     if (key.length >= 4 && lower.endsWith(key)) {
       return def;
     }
@@ -660,9 +690,33 @@ export function buildHeuristicAlps(
       }
     }
 
-    // Outgoing navigation links -> safe transitions
+    // Outgoing links -> safe navigation transitions or unsafe/idempotent action transitions
     const outgoingEdges = edgesBySource.get(page.urlPattern) ?? [];
     for (const edge of outgoingEdges) {
+      if (edge.type === 'action') {
+        const targetStateId = patternToStateId.get(edge.toPattern) ?? stateId;
+        const signal = `${edge.linkText || ''} ${edge.toPattern}`;
+        const transType: 'unsafe' | 'idempotent' = IDEMPOTENT_ACTION_RE.test(signal)
+          ? 'idempotent'
+          : 'unsafe';
+        const actionBase = toPascalCase(
+          (edge.linkText && ID_WORD_RE.test(edge.linkText) ? edge.linkText : edge.toPattern.replace(/\{[^}]+\}/g, ''))
+          || targetStateId
+        );
+        const transId = DO_PREFIXED_RE.test(actionBase) ? `do${actionBase.slice(2)}` : `do${actionBase}`;
+        if (!transitionsMap.has(transId)) {
+          transitionsMap.set(transId, {
+            id: transId,
+            type: transType,
+            rt: `#${targetStateId}`,
+            ...(edge.linkText ? { title: edge.linkText } : {}),
+            doc: { value: `Action link to ${edge.toPattern}` },
+          });
+        }
+        pushStateRef(transId);
+        continue;
+      }
+
       if (edge.toPattern === page.urlPattern) {
         continue;
       }
@@ -816,7 +870,7 @@ export function reconcileAlpsDocument(doc: AlpsDocument): AlpsDocument {
         ...(raw.def ? { def: raw.def } : {}),
         ...(raw.rel ? { rel: raw.rel } : {}),
         ...(raw.href ? { href: raw.href } : {}),
-        ...(raw.rt ? { rt: raw.rt.startsWith('#') ? raw.rt : `#${raw.rt}` } : {}),
+        ...(raw.rt ? { rt: normalizeRef(raw.rt) } : {}),
         ...(normalizedDoc ? { doc: normalizedDoc } : {}),
         ...(tag ? { tag } : {}),
         ...(refs ? { descriptor: refs } : {}),
@@ -824,11 +878,15 @@ export function reconcileAlpsDocument(doc: AlpsDocument): AlpsDocument {
       byId.set(id, cleaned);
     } else if (refs && refs.length > 0) {
       // Merge nested descriptor references when the same state/transition appears across pages
-      const merged = new Set((existing.descriptor ?? []).map(d => d.href).filter(Boolean));
+      const mergedHrefs = new Set((existing.descriptor ?? []).map(d => d.href).filter(Boolean));
+      const mergedIds = new Set((existing.descriptor ?? []).map(d => d.id).filter(Boolean));
       const combined = [...(existing.descriptor ?? [])];
       for (const ref of refs) {
-        if (ref.href && !merged.has(ref.href)) {
-          merged.add(ref.href);
+        if (ref.href && !mergedHrefs.has(ref.href)) {
+          mergedHrefs.add(ref.href);
+          combined.push(ref);
+        } else if (ref.id && !mergedIds.has(ref.id)) {
+          mergedIds.add(ref.id);
           combined.push(ref);
         }
       }
@@ -847,13 +905,15 @@ export function reconcileAlpsDocument(doc: AlpsDocument): AlpsDocument {
       if (!desc.rt) {
         desc.rt = `#${firstState?.id ?? 'Home'}`;
       }
-      const targetId = desc.rt.replace(/^#/, '');
-      if (targetId && !byId.has(targetId)) {
-        byId.set(targetId, {
-          id: targetId,
-          type: 'semantic',
-          doc: { value: 'Referenced target state (not crawled)' },
-        });
+      if (desc.rt.startsWith('#')) {
+        const targetId = desc.rt.slice(1);
+        if (targetId && !byId.has(targetId)) {
+          byId.set(targetId, {
+            id: targetId,
+            type: 'semantic',
+            doc: { value: 'Referenced target state (not crawled)' },
+          });
+        }
       }
     }
 
@@ -876,8 +936,8 @@ export function reconcileAlpsDocument(doc: AlpsDocument): AlpsDocument {
   for (const desc of byId.values()) {
     if (desc.type === 'safe' || desc.type === 'unsafe' || desc.type === 'idempotent') {
       transitions.push(desc);
-      if (desc.rt) {
-        rtTargets.add(desc.rt.replace(/^#/, ''));
+      if (desc.rt && desc.rt.startsWith('#')) {
+        rtTargets.add(desc.rt.slice(1));
       }
     }
   }

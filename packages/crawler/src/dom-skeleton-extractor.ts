@@ -108,14 +108,25 @@ export interface DomSkeleton {
 
 const SKIP_PROTOCOLS = ['#', 'javascript:', 'mailto:', 'tel:', 'data:', 'blob:'];
 const LANDMARK_TAGS = new Set(['header', 'nav', 'main', 'aside', 'footer']);
-const ARIA_LANDMARK_ROLES: Record<string, string> = {
-  banner: 'header',
-  navigation: 'nav',
-  main: 'main',
-  complementary: 'aside',
-  contentinfo: 'footer',
-  search: 'search',
-};
+const ARIA_LANDMARK_ROLES = new Map<string, string>([
+  ['banner', 'header'],
+  ['navigation', 'nav'],
+  ['main', 'main'],
+  ['complementary', 'aside'],
+  ['contentinfo', 'footer'],
+  ['search', 'search'],
+]);
+const CSRF_INPUT_NAMES = new Set([
+  '_token',
+  'csrf_token',
+  'csrftoken',
+  'authenticity_token',
+  '__requestverificationtoken',
+  '_csrf',
+  'csrfmiddlewaretoken',
+  '__viewstate',
+  '__eventvalidation',
+]);
 const STRUCTURE_TAGS = new Set([
   'header', 'nav', 'main', 'aside', 'footer', 'section', 'article', 'form', 'table',
 ]);
@@ -368,6 +379,9 @@ export class DomSkeletonExtractor {
               method = child.attrs.value.toUpperCase();
               continue;
             }
+            if (inputType === 'hidden' && CSRF_INPUT_NAMES.has(name.toLowerCase())) {
+              continue;
+            }
             if (seenInputNames.has(name)) {
               continue;
             }
@@ -554,8 +568,8 @@ export class DomSkeletonExtractor {
         if (child.tag === 'script' || child.tag === 'style' || child.tag === 'template' || child.tag === 'noscript') {
           continue;
         }
-        const role = child.attrs.role;
-        const isInteresting = STRUCTURE_TAGS.has(child.tag) || (role && role in ARIA_LANDMARK_ROLES);
+        const role = child.attrs.role?.toLowerCase();
+        const isInteresting = STRUCTURE_TAGS.has(child.tag) || Boolean(role && ARIA_LANDMARK_ROLES.has(role));
         if (isInteresting) {
           const classes = child.attrs.class
             ? child.attrs.class.trim().split(/\s+/).filter(Boolean).slice(0, 4)
@@ -586,12 +600,12 @@ export class DomSkeletonExtractor {
     const landmarks: Record<string, DomElement> = {};
     const allEls = findElements(doc, el => {
       const role = el.attrs.role?.toLowerCase();
-      return LANDMARK_TAGS.has(el.tag) || Boolean(role && role in ARIA_LANDMARK_ROLES);
+      return LANDMARK_TAGS.has(el.tag) || Boolean(role && ARIA_LANDMARK_ROLES.has(role));
     });
 
     for (const el of allEls) {
       const role = el.attrs.role?.toLowerCase();
-      const name = LANDMARK_TAGS.has(el.tag) ? el.tag : ARIA_LANDMARK_ROLES[role!];
+      const name = LANDMARK_TAGS.has(el.tag) ? el.tag : ARIA_LANDMARK_ROLES.get(role!)!;
       if (!landmarks[name]) {
         const classes = el.attrs.class
           ? el.attrs.class.trim().split(/\s+/).filter(Boolean).slice(0, 4)

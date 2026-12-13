@@ -180,5 +180,61 @@ Hope this helps!
       expect(reconciled.alps.descriptor!.some(d => d.id === 'UncrawledState')).toBe(true);
       expect(reconciled.alps.descriptor!.some(d => d.id === 'undeclaredField')).toBe(true);
     });
+
+    it('preserves external refs and inline child descriptors in reconcileAlpsDocument and parseAIResponse', () => {
+      const parsed = parseAIResponse(JSON.stringify({
+        state: {
+          id: 'OrderPage',
+          descriptor: [
+            { href: 'common.json#Address' },
+            { id: 'inlineNote', type: 'semantic', title: 'Note' },
+          ],
+        },
+        semantics: [],
+        transitions: [
+          { id: 'goExternalDocs', type: 'safe', rt: 'https://example.com/alps.json#Docs' },
+        ],
+      }));
+
+      expect(parsed.state.descriptor).toEqual([
+        { href: 'common.json#Address' },
+        { id: 'inlineNote', type: 'semantic', title: 'Note' },
+        { href: '#goExternalDocs' },
+      ]);
+      expect(parsed.transitions[0].rt).toBe('https://example.com/alps.json#Docs');
+
+      const reconciled = reconcileAlpsDocument({
+        alps: {
+          title: 'External Refs',
+          descriptor: [parsed.state, ...parsed.transitions],
+        },
+      });
+      const ids = reconciled.alps.descriptor!.map(d => d.id);
+      expect(ids).not.toContain('https://example.com/alps.json#Docs');
+      expect(ids).not.toContain('common.json#Address');
+      const orderPage = reconciled.alps.descriptor!.find(d => d.id === 'OrderPage')!;
+      expect(orderPage.descriptor).toEqual(parsed.state.descriptor);
+    });
+
+    it('maps action edges to unsafe/idempotent transitions rather than safe navigation', () => {
+      const extractor = new DomSkeletonExtractor();
+      const home = extractor.extract(
+        '<html><body><a href="/logout">Logout</a><a href="/items/5/delete" data-method="delete">Delete Item</a></body></html>',
+        'https://example.com/'
+      );
+      const alps = buildHeuristicAlps(
+        [{ url: 'https://example.com/', urlPattern: '/', depth: 0, skeleton: home }],
+        [
+          { fromPattern: '/', toPattern: '/logout', href: 'https://example.com/logout', linkText: 'Logout', type: 'action' },
+          { fromPattern: '/', toPattern: '/items/{id}/delete', href: 'https://example.com/items/5/delete', linkText: 'Delete Item', type: 'action' },
+        ],
+        { startUrl: 'https://example.com/' }
+      );
+
+      const logout = alps.alps.descriptor!.find(d => d.id === 'doLogout');
+      const del = alps.alps.descriptor!.find(d => d.id === 'doDeleteItem');
+      expect(logout?.type).toBe('idempotent');
+      expect(del?.type).toBe('idempotent');
+    });
   });
 });

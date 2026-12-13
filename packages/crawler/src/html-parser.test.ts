@@ -80,4 +80,14 @@ describe('html-parser', () => {
     expect(findElements(doc, el => el.tag === 'a').map(a => a.attrs.href)).toEqual(['/live']);
     expect(getTextContent(doc)).toBe('Live');
   });
+
+  it('does not resolve Object.prototype properties as HTML entities and decodes &yen;', () => {
+    expect(decodeHtmlEntities('&constructor; &toString; &yen;100')).toBe('&constructor; &toString; ¥100');
+  });
+
+  it('treats <3 in text as literal text rather than an HTML tag', () => {
+    const doc = parseHtml('<p>We <3 ALPS &amp; <a href="/docs">docs</a></p>');
+    expect(findElements(doc, el => el.tag === 'a').map(a => a.attrs.href)).toEqual(['/docs']);
+    expect(getTextContent(doc)).toContain('<3 ALPS');
+  });
 });

@@ -169,4 +169,21 @@ describe('DomSkeletonExtractor', () => {
       { type: 'Product', properties: ['name', 'sku', 'offers'] },
     ]);
   });
+
+  it('ignores CSRF hidden inputs and prototype-named ARIA roles', () => {
+    const html = `
+      <html><body>
+        <div role="constructor">Not a landmark</div>
+        <form action="/orders" method="POST">
+          <input type="hidden" name="authenticity_token" value="secret">
+          <input type="hidden" name="_token" value="secret2">
+          <input type="hidden" name="itemId" value="42">
+          <button type="submit">Order</button>
+        </form>
+      </body></html>
+    `;
+    const skeleton = extractor.extract(html, 'https://example.com/checkout');
+    expect(Object.keys(skeleton.landmarks)).toEqual([]);
+    expect(skeleton.forms[0].inputs.map(i => i.name)).toEqual(['itemId']);
+  });
 });

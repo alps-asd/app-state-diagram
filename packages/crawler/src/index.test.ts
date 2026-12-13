@@ -1,6 +1,14 @@
 import { createServer, Server } from 'node:http';
 import { AddressInfo } from 'node:net';
-import { AlpsCrawler, DomSkeletonExtractor, FetchedPage, compileExcludePattern, defaultFetchHtml } from './index.js';
+import {
+  AlpsCrawler,
+  DomSkeletonExtractor,
+  FetchedPage,
+  compileExcludePattern,
+  decodeHtmlBuffer,
+  defaultFetchHtml,
+  isPrivateIpAddress,
+} from './index.js';
 import { AlpsValidator } from '@alps-asd/app-state-diagram/validator/index.js';
 import { generateDot } from '@alps-asd/app-state-diagram/generator/dot-generator.js';
 
@@ -120,6 +128,25 @@ describe('compileExcludePattern', () => {
 
     const pdfRegex = compileExcludePattern(/\.pdf$/i);
     expect(pdfRegex.test('https://example.com/file.pdf')).toBe(true);
+
+    // Trailing slash directory prefix, path strings that look like /regex/flags, regex specials, and stateful g-flag
+    const adminDir = compileExcludePattern('/admin/');
+    expect(adminDir.test('https://example.com/admin/users')).toBe(true);
+    expect(adminDir.test('https://example.com/administrator')).toBe(false);
+
+    const localePath = compileExcludePattern('/en/us');
+    expect(localePath.test('https://example.com/en/us/docs')).toBe(true);
+    expect(localePath.test('https://example.com/en/uk/docs')).toBe(false);
+
+    const plusPath = compileExcludePattern('/c++');
+    expect(plusPath.test('https://example.com/c++/guide')).toBe(true);
+
+    const yummyPath = compileExcludePattern('/blog/yummy');
+    expect(yummyPath.test('https://example.com/blog/yummy')).toBe(true);
+
+    const globalRe = compileExcludePattern(/\/secret/g);
+    expect(globalRe.test('https://example.com/secret')).toBe(true);
+    expect(globalRe.test('https://example.com/secret')).toBe(true);
   });
 });
 
@@ -493,6 +520,85 @@ describe('AlpsCrawler', () => {
       doSubmit2: 'POST https://example.com/survey -> #About',
     });
   });
+  it('restores the redirected crawl host when resuming via resumeState.scopeHost', async () => {
+    const pages: Record<string, FetchedPage> = {
+      'https://example.com/': {
+        url: 'https://www.example.com/',
+        html: '<a href="https://www.example.com/products">Products</a><a href="https://www.example.com/cart">Cart</a>',
+      },
+      'https://www.example.com/products': {
+        url: 'https://www.example.com/products',
+        html: '<h1>Products</h1>',
+      },
+      'https://www.example.com/cart': {
+        url: 'https://www.example.com/cart',
+        html: '<h1>Cart</h1>',
+      },
+    };
+    const fetchHtml = async (url: string) => {
+      const page = pages[url];
+      if (!page) {
+        throw new Error(`404: ${url}`);
+      }
+      return page;
+    };
+
+    const crawler = new AlpsCrawler();
+    const first = await crawler.discover({
+      startUrl: 'https://example.com/',
+      maxDepth: 2,
+      maxPages: 1,
+      fetchHtml,
+    });
+    expect(first.scopeHost).toBe('www.example.com');
+    expect(first.frontierQueue.map(e => e.url)).toEqual([
+      'https://www.example.com/products',
+      'https://www.example.com/cart',
+    ]);
+
+    const resumed = await crawler.discover({
+      startUrl: 'https://example.com/',
+      maxDepth: 2,
+      fetchHtml,
+      resumeState: {
+        visitedUrls: first.visitedUrls,
+        frontierQueue: first.frontierQueue,
+        scopeHost: first.scopeHost,
+      },
+    });
+    expect(resumed.pages.map(p => p.url)).toEqual([
+      'https://www.example.com/products',
+      'https://www.example.com/cart',
+    ]);
+  });
+
+  it('does not auto-GET action links such as /logout or data-method="delete"', async () => {
+    const fetched: string[] = [];
+    const fetchHtml = async (url: string) => {
+      fetched.push(url);
+      if (url.endsWith('/products')) {
+        return '<html><body><h1>Products</h1></body></html>';
+      }
+      return `
+        <html><body>
+          <a href="/products">Products</a>
+          <a href="/logout">Logout</a>
+          <a href="/items/5/delete" data-method="delete">Delete</a>
+        </body></html>
+      `;
+    };
+
+    const discovery = await new AlpsCrawler().discover({
+      startUrl: 'https://shop.example.com/',
+      maxDepth: 2,
+      fetchHtml,
+    });
+
+    expect(fetched).toContain('https://shop.example.com/products');
+    expect(fetched).not.toContain('https://shop.example.com/logout');
+    expect(fetched).not.toContain('https://shop.example.com/items/5/delete');
+    expect(discovery.edges.filter(e => e.type === 'action')).toHaveLength(2);
+  });
 });
 
 describe('defaultFetchHtml', () => {
@@ -510,6 +616,16 @@ describe('defaultFetchHtml', () => {
           return;
         case '/about':
           res.writeHead(200, { 'Content-Type': 'text/html' }).end('<h1>About</h1>');
+          return;
+        case '/sjis':
+          // Shift_JIS bytes for "<title>テスト</title>" (テ=83 65, ス=83 58, ト=83 67)
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=shift_jis' }).end(
+            Buffer.concat([
+              Buffer.from('<title>', 'ascii'),
+              Buffer.from([0x83, 0x65, 0x83, 0x58, 0x83, 0x67]),
+              Buffer.from('</title>', 'ascii'),
+            ])
+          );
           return;
         case '/huge':
           res.writeHead(200, { 'Content-Type': 'text/html' });
@@ -537,22 +653,54 @@ describe('defaultFetchHtml', () => {
     await new Promise(resolve => server.close(resolve));
   });
 
-  it('returns the HTML with the URL it was served from after redirects', async () => {
-    await expect(defaultFetchHtml(`${origin}/`)).resolves.toEqual({
+  it('blocks private network addresses by default (SSRF protection)', async () => {
+    await expect(defaultFetchHtml(`${origin}/`)).rejects.toThrow(/Blocked private network/);
+    expect(isPrivateIpAddress('127.0.0.1')).toBe(true);
+    expect(isPrivateIpAddress('169.254.169.254')).toBe(true);
+    expect(isPrivateIpAddress('::1')).toBe(true);
+    expect(isPrivateIpAddress('::ffff:127.0.0.1')).toBe(true);
+    expect(isPrivateIpAddress('93.184.216.34')).toBe(false);
+  });
+
+  it('returns the HTML with the URL it was served from after redirects and decodes Shift_JIS', async () => {
+    await expect(defaultFetchHtml(`${origin}/`, 15000, { allowPrivateNetwork: true })).resolves.toEqual({
       html: '<a href="/about">About</a>',
       url: `${origin}/home`,
     });
-    await expect(defaultFetchHtml(`${origin}/empty`)).resolves.toEqual({ html: '', url: `${origin}/empty` });
+    await expect(defaultFetchHtml(`${origin}/empty`, 15000, { allowPrivateNetwork: true })).resolves.toEqual({
+      html: '',
+      url: `${origin}/empty`,
+    });
+    await expect(defaultFetchHtml(`${origin}/sjis`, 15000, { allowPrivateNetwork: true })).resolves.toEqual({
+      html: '<title>テスト</title>',
+      url: `${origin}/sjis`,
+    });
+
+    // Meta charset sniffing without Content-Type charset header
+    const sjisWithMeta = Buffer.concat([
+      Buffer.from('<meta charset="shift_jis"><title>', 'ascii'),
+      Buffer.from([0x83, 0x65, 0x83, 0x58, 0x83, 0x67]),
+      Buffer.from('</title>', 'ascii'),
+    ]);
+    expect(decodeHtmlBuffer(sjisWithMeta)).toContain('<title>テスト</title>');
   });
 
   it('rejects error statuses, non-HTML content and bodies over 5 MB', async () => {
-    await expect(defaultFetchHtml(`${origin}/missing`)).rejects.toThrow('HTTP 404');
-    await expect(defaultFetchHtml(`${origin}/image`)).rejects.toThrow('Unsupported Content-Type: image/png');
-    await expect(defaultFetchHtml(`${origin}/huge`)).rejects.toThrow('Response body exceeds 5242880 bytes');
+    await expect(defaultFetchHtml(`${origin}/missing`, 15000, { allowPrivateNetwork: true })).rejects.toThrow('HTTP 404');
+    await expect(defaultFetchHtml(`${origin}/image`, 15000, { allowPrivateNetwork: true })).rejects.toThrow(
+      'Unsupported Content-Type: image/png'
+    );
+    await expect(defaultFetchHtml(`${origin}/huge`, 15000, { allowPrivateNetwork: true })).rejects.toThrow(
+      'Response body exceeds 5242880 bytes'
+    );
   });
 
   it('is what AlpsCrawler uses when no fetchHtml is given', async () => {
-    const discovery = await new AlpsCrawler().discover({ startUrl: `${origin}/`, delayMs: 1 });
+    const discovery = await new AlpsCrawler().discover({
+      startUrl: `${origin}/`,
+      delayMs: 1,
+      allowPrivateNetwork: true,
+    });
 
     expect(discovery.pages.map(p => p.url)).toEqual([`${origin}/home`, `${origin}/about`]);
     expect(discovery.edges.map(e => `${e.fromPattern} -> ${e.toPattern}`)).toEqual(['/home -> /about']);
