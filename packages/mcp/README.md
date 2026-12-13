@@ -134,7 +134,7 @@ Crawl a website via pattern-based BFS analysis and return discovered page patter
 **Example prompt:**
 > "Crawl https://example.com up to depth 2 excluding /admin/* and generate an ALPS profile"
 
-> Note: This tool is listed only when the server can import `@alps-asd/crawler`, which is a separate package and not a dependency of `@alps-asd/mcp`. Install it next to the server, or build it in the monorepo (`pnpm --filter @alps-asd/crawler build`).
+> Note: This tool is listed only when the server can import `@alps-asd/crawler`, which is a separate package and not a dependency of `@alps-asd/mcp`. The server resolves it from its own install location: a crawler installed in your project is not visible to a server started with `npx`. Install both packages in the same place (for example `npm install -g @alps-asd/mcp @alps-asd/crawler`) and run `alps-mcp`, or build the crawler in the monorepo (`pnpm --filter @alps-asd/crawler build`).
 
 ### alps_overview
 

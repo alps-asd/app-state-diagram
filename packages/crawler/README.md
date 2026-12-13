@@ -185,6 +185,7 @@ pnpm --filter @alps-asd/mcp build
 ## Limitations
 
 - Does not read or apply `robots.txt`, and sends a fixed `User-Agent` (`@alps-asd/crawler/<version>`). Before crawling, check the site's `robots.txt` and terms of use, then configure `excludePatterns`, `delayMs`, and a `fetchHtml` that sets the `User-Agent` you want to identify as. Sites may give different rules to different user agents.
+- `delayMs` waits before each call to `fetchHtml`. The default fetcher follows up to 5 redirects inside one call without waiting between those requests, and `excludePatterns` is checked on the requested URL and on the final URL, not on the redirect targets in between. To pace or exclude redirect targets as well, pass a `fetchHtml` that follows redirects itself and checks each request.
 - Does not execute client-side JavaScript (pass a custom `fetchHtml` backed by Playwright/Puppeteer for JS-only SPAs or authenticated pages).
 - Only the host of `startUrl` is crawled, or the host it redirects to. Links to other hosts, subdomains included, are recorded as `type: 'external'` and are not crawled; a page that redirects to another host is reported in `failedUrls`.
 - The default fetcher rejects responses over 5 MB.
