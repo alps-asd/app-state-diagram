@@ -324,7 +324,8 @@ export class DomSkeletonExtractor {
       const labelEls = findElements(formEl, el => el.tag === 'label');
       for (const labelEl of labelEls) {
         const labelText = truncateText(getTextContent(labelEl), 80);
-        if (labelEl.attrs.for && labelText) {
+        // The first label names the control, as in HTMLInputElement.labels
+        if (labelEl.attrs.for && labelText && !labelByFor.has(labelEl.attrs.for)) {
           labelByFor.set(labelEl.attrs.for, labelText);
         }
       }

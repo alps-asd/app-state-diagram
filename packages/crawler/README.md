@@ -104,7 +104,7 @@ import { AlpsCrawler } from '@alps-asd/crawler';
 const browser = await chromium.launch();
 // storageState: cookies saved after signing in, e.g. with `npx playwright codegen --save-storage=state.json`
 const context = await browser.newContext({ storageState: 'state.json' });
-// Keep the session cookie off plain HTTP; a redirect to HTTP then fails and is reported in failedUrls
+// Keep the session cookie off plain HTTP; the crawler then asks for the HTTPS URL a redirect pointed at
 await context.route('http://**', route => route.abort());
 const page = await context.newPage();
 
@@ -217,7 +217,7 @@ pnpm --filter @alps-asd/mcp build
 - Does not execute client-side JavaScript (pass a custom `fetchHtml` backed by a browser for JS-only SPAs or authenticated pages, see [Crawling as a Signed-In User](#crawling-as-a-signed-in-user-playwright)).
 - Only the host of `startUrl` is crawled, or the host it redirects to. Links to other hosts, subdomains included, are recorded as `type: 'external'` and are not crawled; a page that redirects to another host is reported in `failedUrls`.
 - The default fetcher rejects responses over 5 MB. It never leaves HTTPS: a redirect to HTTP on the same host is followed over HTTPS, and any other HTTPS-to-HTTP redirect is rejected.
-- A crawl that starts on HTTPS fetches same-host `http://` links over HTTPS. A custom `fetchHtml` that ends up on HTTP is reported in `failedUrls`; the request has already been sent by then.
+- A crawl that starts on HTTPS stays on HTTPS: same-host `http://` links are fetched over HTTPS, and when a custom `fetchHtml` ends up on HTTP, the HTTPS version of that URL is fetched instead (by then the HTTP request has been sent, unless the fetcher blocks it as in the Playwright example).
 
 ## Development
 

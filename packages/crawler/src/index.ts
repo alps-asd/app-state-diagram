@@ -499,6 +499,12 @@ export class AlpsCrawler {
     const queuedUrls = new Set<string>();
     const frontierQueue: FrontierEntry[] = [];
 
+    const fetchPage = async (target: string): Promise<FetchedPage> => {
+      const response = await fetchHtml(target);
+      fetchedPages++;
+      return typeof response === 'string' ? { html: response, url: target } : response;
+    };
+
     /** Normalized URL when it is an in-scope, non-excluded HTML candidate; otherwise null. */
     const toCrawlTarget = (rawUrl: string): string | null => {
       let normalized: string;
@@ -600,21 +606,25 @@ export class AlpsCrawler {
 
       let fetched: FetchedPage;
       try {
-        const response = await fetchHtml(url);
-        fetched = typeof response === 'string' ? { html: response, url } : response;
+        fetched = await fetchPage(url);
+        // A browser follows a redirect to HTTP; fetch the HTTPS URL it points at, as the default fetcher does
+        if (httpsOnly && fetched.url.startsWith('http:')) {
+          const upgraded = toCrawlTarget(fetched.url);
+          if (upgraded === null || upgraded === url) {
+            throw new Error(`Redirected from HTTPS to HTTP: ${fetched.url}`);
+          }
+          fetched = await fetchPage(upgraded);
+          if (fetched.url.startsWith('http:')) {
+            throw new Error(`Redirected from HTTPS to HTTP: ${fetched.url}`);
+          }
+        }
       } catch (error) {
         failedUrls.push({ url, stage: 'fetch', error: errorMessage(error) });
         continue;
       }
-      fetchedPages++;
 
       let pageUrl = url;
       if (fetched.url !== url) {
-        // A custom fetcher (e.g. a browser) follows HTTP redirects; the request has already left, so only report it
-        if (httpsOnly && fetched.url.startsWith('http:')) {
-          failedUrls.push({ url, stage: 'fetch', error: `Redirected from HTTPS to HTTP: ${fetched.url}` });
-          continue;
-        }
         if (url === normalizedStart && URL.canParse(fetched.url)) {
           scopeHost = new URL(fetched.url).hostname;
         }

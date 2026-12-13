@@ -377,19 +377,31 @@ describe('AlpsCrawler', () => {
     ]);
   });
 
-  it('fetches same-host HTTP links over HTTPS and reports a fetcher that was redirected to HTTP', async () => {
+  it('stays on HTTPS when links or a custom fetcher point to HTTP on the same host', async () => {
     const { fetchHtml, fetched } = siteFetcher({
-      'https://example.com/': '<a href="http://example.com/docs/">Docs</a><a href="/author/ada">Ada</a>',
+      'https://example.com/': '<a href="http://example.com/docs/">Docs</a><a href="/author/ada">Ada</a><a href="/loop/">Loop</a>',
       'https://example.com/docs/': '<h1>Docs</h1>',
-      'https://example.com/author/ada': { url: 'http://example.com/author/ada/', html: '<h1>Ada</h1>' },
+      'https://example.com/author/ada': { url: 'http://example.com/author/ada/', html: '' },
+      'https://example.com/author/ada/': '<h1>Ada</h1>',
+      'https://example.com/loop/': { url: 'http://example.com/loop/', html: '' },
     });
 
     const discovery = await new AlpsCrawler().discover({ startUrl: 'https://example.com/', fetchHtml });
 
-    expect(fetched).toEqual(['https://example.com/', 'https://example.com/docs/', 'https://example.com/author/ada']);
-    expect(discovery.pages.map(p => p.url)).toEqual(['https://example.com/', 'https://example.com/docs/']);
+    expect(fetched).toEqual([
+      'https://example.com/',
+      'https://example.com/docs/',
+      'https://example.com/author/ada',
+      'https://example.com/author/ada/',
+      'https://example.com/loop/',
+    ]);
+    expect(discovery.pages.map(p => p.url)).toEqual([
+      'https://example.com/',
+      'https://example.com/docs/',
+      'https://example.com/author/ada/',
+    ]);
     expect(discovery.failedUrls).toEqual([
-      { url: 'https://example.com/author/ada', stage: 'fetch', error: 'Redirected from HTTPS to HTTP: http://example.com/author/ada/' },
+      { url: 'https://example.com/loop/', stage: 'fetch', error: 'Redirected from HTTPS to HTTP: http://example.com/loop/' },
     ]);
   });
 

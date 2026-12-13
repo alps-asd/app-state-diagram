@@ -100,6 +100,17 @@ describe('DomSkeletonExtractor', () => {
     expect(skeleton.structure.children?.some(c => c.tag === 'main')).toBe(true);
   });
 
+  it('names a control by its first label when two labels point at it', () => {
+    const html = `<form method="post" action="/login">
+      <label for="username">Username</label><input type="text" id="username" name="username">
+      <label for="username">Password</label><input type="password" id="password" name="password">
+    </form>`;
+
+    const [form] = new DomSkeletonExtractor().extract(html, 'https://example.com/login').forms;
+
+    expect(form.inputs.map(i => [i.name, i.label])).toEqual([['username', 'Username'], ['password', undefined]]);
+  });
+
   it('preserves concrete normalized link URLs, link text, action detection, and ignores comments/scripts', () => {
     const html = `
       <html><body>
