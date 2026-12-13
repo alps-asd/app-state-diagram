@@ -177,6 +177,19 @@ describe('UrlPatternClassifier', () => {
       expect(fukuoka.isNewPattern).toBe(false);
     });
 
+    it('generalizes percent-encoded text below the root to {slug}', () => {
+      const classifier = new UrlPatternClassifier();
+
+      const first = classifier.classify('https://example.com/c_3/bbs/%E5%A9%9A%E6%B4%BB+%E6%97%A2%E5%A9%9A%E8%80%85/');
+      expect(first.pattern.pattern).toBe('/c_{c_id}/bbs/{slug}');
+
+      const second = classifier.classify('https://example.com/c_8/bbs/%E6%95%91%E6%80%A5%E8%BB%8A/');
+      expect(second.isNewPattern).toBe(false);
+      expect(second.params).toEqual({ c_id: '8', slug: '%E6%95%91%E6%80%A5%E8%BB%8A' });
+
+      expect(classifier.classify('https://example.com/%E4%BC%9A%E7%A4%BE').pattern.pattern).toBe('/%E4%BC%9A%E7%A4%BE');
+    });
+
     it('keeps /shop/cart and /shop/checkout separate and generalizes .html dynamic segments', () => {
       const classifier = new UrlPatternClassifier();
 

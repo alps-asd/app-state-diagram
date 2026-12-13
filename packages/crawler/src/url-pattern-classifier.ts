@@ -49,6 +49,8 @@ const NUMERIC_RE = /^\d+$/;
 const HEX_ID_RE = /^[0-9a-f]{16,}$/i;
 const PREFIXED_ID_RE = /^([a-zA-Z]{1,4}[_-])(\d+)$/;
 const PAGE_EXT_RE = /^(.+)(\.(?:html?|php|aspx))$/i;
+/** Non-ASCII text in a path (/tag/%E6%B3%95%E5%BE%8B, /bbs/%E4%B8%8D%E5%80%AB+%E6%9A%B4%E9%9C%B2) is content: a tag, a keyword, a title */
+const PERCENT_ENCODED_RE = /%[0-9A-Fa-f]{2}/;
 
 /**
  * Parent segments whose immediate child is typically an entity identifier/slug
@@ -473,6 +475,15 @@ export class UrlPatternClassifier {
     // Keywords stay static, except a collection child with child segments (/tag/plans/page/1)
     if (STATIC_ACTION_KEYWORDS.has(lower) && !(isCollectionChild && nextSegment !== null)) {
       return { template: segment, regexPart: escapeRegex(segment) };
+    }
+
+    if (index > 0 && PERCENT_ENCODED_RE.test(segment)) {
+      const paramName = uniqueParamName('slug', usedParams);
+      return {
+        template: `{${paramName}}`,
+        regexPart: '([^/]+)',
+        paramName,
+      };
     }
 
     // Immediate dynamic slug heuristics (only when clearly dynamic, never plain single-word root routes)
