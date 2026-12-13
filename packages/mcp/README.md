@@ -134,7 +134,7 @@ Crawl a website via pattern-based BFS analysis and return discovered page patter
 **Example prompt:**
 > "Crawl https://example.com up to depth 2 excluding /admin/* and generate an ALPS profile"
 
-> Note: Requires `@alps-asd/crawler` to be built in the monorepo (`pnpm --filter @alps-asd/crawler build`).
+> Note: This tool is listed only when the server runs from the monorepo with `@alps-asd/crawler` built (`pnpm --filter @alps-asd/crawler build`). The crawler is not published, so the tool is absent from an npm-installed `@alps-asd/mcp`.
 
 ### alps_overview
 

@@ -65,6 +65,7 @@ const server = new Server(
 // List available tools
 /* istanbul ignore next -- MCP framework handler not testable in unit tests */
 server.setRequestHandler(ListToolsRequestSchema, async () => {
+  const crawlerAvailable = await loadCrawler().then(() => true, () => false);
   return {
     tools: [
       {
@@ -453,7 +454,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           required: ["file", "id", "newId"],
         },
       },
-    ],
+    ].filter(tool => crawlerAvailable || tool.name !== "crawl_and_extract_alps"),
   };
 });
 
@@ -966,7 +967,7 @@ export interface CrawlerModuleLike {
         failedCount: number;
       };
       visitedUrls: string[];
-      frontierQueue: string[];
+      frontierQueue: unknown[];
       failedUrls: Array<{ url: string; stage: string; error: string }>;
       discovery: {
         pages: Array<{
@@ -990,31 +991,39 @@ export interface CrawlerModuleLike {
   };
 }
 
+let crawlerModule: Promise<CrawlerModuleLike> | undefined;
+
 /* istanbul ignore next -- dynamic ESM loader for optional private workspace package */
-async function defaultLoadCrawler(): Promise<CrawlerModuleLike> {
-  const dynamicImport = new Function("specifier", "return import(specifier)") as (
-    specifier: string
-  ) => Promise<CrawlerModuleLike>;
+function loadCrawler(): Promise<CrawlerModuleLike> {
+  crawlerModule ??= importCrawler();
+  return crawlerModule;
+}
 
+/**
+ * Resolves the crawler as a linked dependency or as the sibling workspace build.
+ * Nothing relative to cwd is tried: that would run code from the project the server was started in.
+ */
+/* istanbul ignore next -- dynamic ESM loader for optional private workspace package */
+async function importCrawler(): Promise<CrawlerModuleLike> {
+  const packageName: string = "@alps-asd/crawler";
   try {
-    return await dynamicImport("@alps-asd/crawler");
-  } catch {
-    const candidates = [
-      moduleDir ? path.resolve(moduleDir, "../../crawler/dist/index.js") : "",
-      process.argv[1] ? path.resolve(path.dirname(process.argv[1]), "../../crawler/dist/index.js") : "",
-      path.resolve(process.cwd(), "packages/crawler/dist/index.js"),
-      path.resolve(process.cwd(), "../crawler/dist/index.js"),
-    ].filter(Boolean);
-
-    for (const candidate of candidates) {
-      if (fs.existsSync(candidate)) {
-        return await dynamicImport(pathToFileURL(candidate).href);
-      }
+    return await import(packageName);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ERR_MODULE_NOT_FOUND") {
+      throw error;
     }
-    throw new Error(
-      "@alps-asd/crawler is not installed. Build packages/crawler (`pnpm --filter @alps-asd/crawler build`) in the monorepo to enable crawl_and_extract_alps."
-    );
   }
+  // The bin symlink resolved; the sibling build is looked up only when this server is the entry script
+  const entryScript = process.argv[1] ? fs.realpathSync(process.argv[1]) : "";
+  if (entryScript.endsWith(path.join("mcp", "dist", "index.js"))) {
+    const workspaceBuild = path.resolve(path.dirname(entryScript), "../../crawler/dist/index.js");
+    if (fs.existsSync(workspaceBuild)) {
+      return await import(pathToFileURL(workspaceBuild).href);
+    }
+  }
+  throw new Error(
+    "@alps-asd/crawler is not installed. Build packages/crawler (`pnpm --filter @alps-asd/crawler build`) in the monorepo to enable crawl_and_extract_alps."
+  );
 }
 
 export async function handleCrawlAndExtract(
@@ -1054,8 +1063,7 @@ export async function handleCrawlAndExtract(
   }
 
   try {
-    const loadCrawler = deps?.loadCrawler ?? defaultLoadCrawler;
-    const { AlpsCrawler } = await loadCrawler();
+    const { AlpsCrawler } = await (deps?.loadCrawler ?? loadCrawler)();
     const crawler = new AlpsCrawler();
     const result = await crawler.crawl({
       startUrl: url,
