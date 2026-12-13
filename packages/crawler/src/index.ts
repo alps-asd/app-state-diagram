@@ -1,39 +1,128 @@
 /**
  * ALPS Crawler - Main Orchestrator
  *
- * Coordinates URL classification, DOM extraction, and ALPS generation.
- * Implements the efficient crawling strategy to minimize AI token usage.
+ * Separates deterministic crawling & structure extraction (Phase 1: discover)
+ * from ALPS synthesis (Phase 2: AI-assisted or heuristic generation + reconciliation).
  */
 
-export { UrlPatternClassifier, type UrlPattern, type UrlClassification } from './url-pattern-classifier.js';
-export { DomSkeletonExtractor, type DomSkeleton, type FormInfo, type LinkInfo } from './dom-skeleton-extractor.js';
+export {
+  UrlPatternClassifier,
+  normalizePathname,
+  normalizeCrawlUrl,
+  type UrlPattern,
+  type UrlClassification,
+  type UrlPatternClassifierOptions,
+} from './url-pattern-classifier.js';
+export {
+  parseHtml,
+  findElements,
+  getTextContent,
+  decodeHtmlEntities,
+  type HtmlNode,
+  type HtmlElementNode,
+  type HtmlTextNode,
+} from './html-parser.js';
+export {
+  DomSkeletonExtractor,
+  type DomSkeleton,
+  type DomElement,
+  type FormInfo,
+  type FormInputInfo,
+  type LinkInfo,
+  type HeadingInfo,
+  type ButtonInfo,
+  type StructuredDataInfo,
+} from './dom-skeleton-extractor.js';
 export {
   AlpsDescriptorGenerator,
-  type PageDescriptors,
   ALPS_EXTRACTION_PROMPT,
   generatePrompt,
   parseAIResponse,
+  deriveStateIdFromPattern,
+  buildHeuristicAlps,
+  reconcileAlpsDocument,
+  type PageDescriptors,
+  type GenerationContext,
+  type DiscoveredPageInput,
+  type SiteEdgeInput,
 } from './alps-descriptor-generator.js';
 export { type AlpsDescriptor, type AlpsDocument, type AlpsLink } from './types.js';
 
-import { UrlPatternClassifier } from './url-pattern-classifier.js';
-import { DomSkeletonExtractor } from './dom-skeleton-extractor.js';
-import { AlpsDescriptorGenerator, PageDescriptors } from './alps-descriptor-generator.js';
+import * as dns from 'node:dns/promises';
+import * as net from 'node:net';
+import {
+  UrlPatternClassifier,
+  UrlPattern,
+  normalizeCrawlUrl,
+} from './url-pattern-classifier.js';
+import { DomSkeletonExtractor, DomSkeleton } from './dom-skeleton-extractor.js';
+import {
+  PageDescriptors,
+  buildHeuristicAlps,
+  reconcileAlpsDocument,
+  generatePrompt,
+  parseAIResponse,
+} from './alps-descriptor-generator.js';
 import { AlpsDescriptor, AlpsDocument } from './types.js';
 
-export interface CrawlOptions {
+export interface FrontierEntry {
+  url: string;
+  depth: number;
+}
+
+export interface ResumeState {
+  visitedUrls?: string[];
+  frontierQueue?: Array<string | FrontierEntry>;
+  /** Effective crawl hostname to restore (preserves cross-host startUrl redirects) */
+  scopeHost?: string;
+}
+
+export interface FetchedPage {
+  html: string;
+  /** URL the HTML was served from, after redirects */
+  url: string;
+}
+
+export interface DiscoverOptions {
   /** Starting URL */
   startUrl: string;
-  /** Maximum crawl depth */
+  /** Maximum BFS crawl depth from startUrl (default: 3) */
   maxDepth?: number;
-  /** URL patterns to exclude (regex) */
-  excludePatterns?: string[];
-  /** AI call function */
-  callAI: (prompt: string) => Promise<string>;
-  /** Fetch HTML function */
-  fetchHtml: (url: string) => Promise<string>;
+  /** Maximum number of pages to fetch (default: 50) */
+  maxPages?: number;
+  /** Maximum number of unique URL patterns to analyze (default: 30) */
+  maxPatterns?: number;
+  /** URL patterns to exclude (glob strings like '/admin/*' or RegExp) */
+  excludePatterns?: Array<string | RegExp>;
+  /**
+   * Fetch HTML function (defaults to Node built-in fetch with timeout, Content-Type check and size limit).
+   * Return a `FetchedPage` when the fetcher follows redirects, so links resolve against the final URL.
+   */
+  fetchHtml?: (url: string) => Promise<string | FetchedPage>;
+  /** Polite delay in milliseconds between HTTP fetches (default: 0) */
+  delayMs?: number;
+  /** Timeout in milliseconds for defaultFetchHtml (default: 15000) */
+  timeoutMs?: number;
+  /** Overall crawl time budget in milliseconds (default: 60000) */
+  maxDurationMs?: number;
+  /** Allow fetching localhost / private IP targets in defaultFetchHtml (default: false) */
+  allowPrivateNetwork?: boolean;
+  /** Threshold of sibling segments before generalizing to {slug} (default: 4) */
+  slugThreshold?: number;
+  /** Optional handover state from a previous crawl session */
+  resumeState?: ResumeState;
   /** Progress callback */
   onProgress?: (status: CrawlProgress) => void;
+}
+
+export interface CrawlOptions extends DiscoverOptions {
+  /**
+   * Optional AI call function.
+   * When omitted, AlpsCrawler generates a valid baseline ALPS document heuristically.
+   */
+  callAI?: (prompt: string) => Promise<string>;
+  /** Optional title for the generated ALPS document */
+  title?: string;
 }
 
 export interface CrawlProgress {
@@ -51,221 +140,672 @@ export interface CrawlProgress {
   status: 'discovering' | 'analyzing' | 'generating' | 'complete';
 }
 
+export interface DiscoveredPage {
+  url: string;
+  urlPattern: string;
+  depth: number;
+  skeleton: DomSkeleton;
+}
+
+export interface SiteEdge {
+  fromPattern: string;
+  toPattern: string;
+  href: string;
+  linkText?: string;
+  type: 'navigation' | 'action';
+}
+
+export interface FailedUrl {
+  url: string;
+  stage: 'fetch' | 'extract' | 'ai';
+  error: string;
+}
+
+export interface DiscoveryResult {
+  startUrl: string;
+  /** Effective crawl hostname (reflects any startUrl redirect) */
+  scopeHost: string;
+  pages: DiscoveredPage[];
+  edges: SiteEdge[];
+  patterns: UrlPattern[];
+  visitedUrls: string[];
+  frontierQueue: FrontierEntry[];
+  failedUrls: FailedUrl[];
+  stats: {
+    totalUrls: number;
+    fetchedPages: number;
+    uniquePatterns: number;
+    failedCount: number;
+  };
+}
+
 export interface CrawlResult {
-  /** Generated ALPS document */
+  /** Generated and reconciled ALPS document */
   alps: AlpsDocument;
+  /** Effective crawl hostname (for handover resumeState) */
+  scopeHost: string;
   /** Crawl statistics */
   stats: {
     totalUrls: number;
     uniquePatterns: number;
     aiCallsMade: number;
     tokensEstimated: number;
+    failedCount: number;
   };
   /** URLs visited (for handover) */
   visitedUrls: string[];
-  /** URLs in queue (for handover) */
-  frontierQueue: string[];
+  /** Remaining URLs in queue (for handover) */
+  frontierQueue: FrontierEntry[];
+  /** URLs that failed during fetch or AI extraction */
+  failedUrls: FailedUrl[];
+  /** Full Phase 1 discovery output (pages, skeletons, site edges) */
+  discovery: DiscoveryResult;
+}
+
+const STATIC_ASSET_EXT_RE = /\.(?:png|jpe?g|gif|svg|webp|ico|bmp|avif|css|m?js|map|pdf|zip|tar|gz|tgz|rar|7z|mp3|mp4|webm|ogg|wav|woff2?|ttf|eot|otf|xml|json|csv|txt)$/i;
+const MAX_HTML_BYTES = 5 * 1024 * 1024;
+const MAX_REDIRECTS = 5;
+
+/**
+ * Compile an exclude pattern (glob string, anchored regex string, or RegExp) into a stateless RegExp.
+ */
+export function compileExcludePattern(pattern: string | RegExp): RegExp {
+  if (pattern instanceof RegExp) {
+    // Strip stateful g/y flags so repeated .test() calls are independent
+    const flags = pattern.flags.replace(/[gy]/g, '');
+    return new RegExp(pattern.source, flags);
+  }
+  const trimmed = pattern.trim();
+
+  // Support anchored regex strings (e.g. "^https://example\\.com/admin/.*$")
+  if (trimmed.startsWith('^') || trimmed.endsWith('$')) {
+    try {
+      return new RegExp(trimmed);
+    } catch {
+      // Fall through to safe literal/glob escaping
+    }
+  }
+
+  const hasWildcard = trimmed.includes('*') || trimmed.includes('?');
+  const normalizedPath = !hasWildcard && trimmed.length > 1 && trimmed.endsWith('/')
+    ? trimmed.slice(0, -1)
+    : trimmed;
+
+  // Glob conversion: escape all regex metacharacters except * and ?
+  const escaped = normalizedPath
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*\*/g, '.*')
+    .replace(/\*/g, '.*')
+    .replace(/\?/g, '.');
+
+  if (normalizedPath.startsWith('/')) {
+    return hasWildcard
+      ? new RegExp(`(?:^|://[^/]+)${escaped}(?:$|[?#])`)
+      : new RegExp(`(?:^|://[^/]+)${escaped}(?:$|/|[?#])`);
+  }
+
+  return new RegExp(escaped);
+}
+
+/**
+ * Return true if an IPv4 or IPv6 address belongs to a private, loopback, or link-local range.
+ */
+export function isPrivateIpAddress(ip: string): boolean {
+  const clean = ip.replace(/^\[|\]$/g, '').toLowerCase();
+  if (clean.startsWith('::ffff:')) {
+    return isPrivateIpAddress(clean.slice(7));
+  }
+  const version = net.isIP(clean);
+  if (version === 4) {
+    const parts = clean.split('.').map(Number);
+    const [a, b] = parts;
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      a >= 224
+    );
+  }
+  if (version === 6) {
+    return (
+      clean === '::' ||
+      clean === '::1' ||
+      clean.startsWith('fc') ||
+      clean.startsWith('fd') ||
+      clean.startsWith('fe8') ||
+      clean.startsWith('fe9') ||
+      clean.startsWith('fea') ||
+      clean.startsWith('feb')
+    );
+  }
+  return false;
+}
+
+async function assertSafeFetchTarget(url: string, allowPrivateNetwork: boolean): Promise<void> {
+  const parsed = new URL(url);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`Unsupported URL protocol: ${parsed.protocol}`);
+  }
+  if (allowPrivateNetwork) {
+    return;
+  }
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) {
+    throw new Error(`Blocked private network host: ${parsed.hostname}`);
+  }
+  if (net.isIP(host)) {
+    if (isPrivateIpAddress(host)) {
+      throw new Error(`Blocked private network address: ${parsed.hostname}`);
+    }
+    return;
+  }
+  try {
+    const resolved = await dns.lookup(host, { all: true });
+    for (const entry of resolved) {
+      if (isPrivateIpAddress(entry.address)) {
+        throw new Error(`Blocked private network address: ${parsed.hostname} (${entry.address})`);
+      }
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Blocked private network')) {
+      throw error;
+    }
+    // Let fetch report DNS/network errors consistently
+  }
+}
+
+/**
+ * Decode an HTML byte buffer honoring Content-Type charset and <meta charset> declarations.
+ */
+export function decodeHtmlBuffer(bytes: Uint8Array, contentType = ''): string {
+  let charset = contentType.match(/charset\s*=\s*["']?([^"';\s]+)/i)?.[1]?.trim();
+
+  if (!charset) {
+    const headAscii = new TextDecoder('latin1').decode(bytes.subarray(0, 4096));
+    charset =
+      headAscii.match(/<meta[^>]+charset\s*=\s*["']?([^"';\s/>]+)/i)?.[1]?.trim() ??
+      headAscii.match(/<meta[^>]+http-equiv\s*=\s*["']?content-type["']?[^>]+content\s*=\s*["'][^"']*charset\s*=\s*([^"';\s]+)/i)?.[1]?.trim();
+  }
+
+  if (charset) {
+    try {
+      return new TextDecoder(charset).decode(bytes);
+    } catch {
+      // Unsupported charset label; fall back to UTF-8
+    }
+  }
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
+/**
+ * Default HTML fetcher using Node 20+ built-in fetch with SSRF validation on every redirect hop,
+ * timeout, HTML Content-Type validation, charset decoding, and a 5 MB body limit.
+ */
+export async function defaultFetchHtml(
+  url: string,
+  timeoutMs = 15000,
+  options: { allowPrivateNetwork?: boolean } = {}
+): Promise<FetchedPage> {
+  const allowPrivateNetwork = options.allowPrivateNetwork ?? false;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    let currentUrl = url;
+    for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
+      await assertSafeFetchTarget(currentUrl, allowPrivateNetwork);
+      const response = await fetch(currentUrl, {
+        signal: controller.signal,
+        redirect: 'manual',
+        headers: {
+          'User-Agent': '@alps-asd/crawler/0.1.0 (+https://github.com/alps-asd/app-state-diagram)',
+          Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
+        },
+      });
+
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('location');
+        if (!location) {
+          throw new Error(`HTTP ${response.status} redirect without Location header`);
+        }
+        if (redirects === MAX_REDIRECTS) {
+          throw new Error(`Too many redirects (>${MAX_REDIRECTS})`);
+        }
+        await response.body?.cancel();
+        currentUrl = new URL(location, currentUrl).href;
+        continue;
+      }
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status} ${response.statusText}`);
+      }
+      const contentType = response.headers.get('content-type') || '';
+      if (contentType && !/text\/html|application\/xhtml\+xml/i.test(contentType)) {
+        throw new Error(`Unsupported Content-Type: ${contentType}`);
+      }
+      const contentLength = Number(response.headers.get('content-length'));
+      if (Number.isFinite(contentLength) && contentLength > MAX_HTML_BYTES) {
+        await response.body?.cancel();
+        throw new Error(`Response body exceeds ${MAX_HTML_BYTES} bytes`);
+      }
+      const bytes = await readBytesWithLimit(response, MAX_HTML_BYTES);
+      return { html: decodeHtmlBuffer(bytes, contentType), url: response.url || currentUrl };
+    }
+    throw new Error(`Too many redirects (>${MAX_REDIRECTS})`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function readBytesWithLimit(response: Response, maxBytes: number): Promise<Uint8Array> {
+  if (!response.body) {
+    return new Uint8Array(0);
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    received += value.byteLength;
+    if (received > maxBytes) {
+      await reader.cancel();
+      throw new Error(`Response body exceeds ${maxBytes} bytes`);
+    }
+    chunks.push(value);
+  }
+  const combined = new Uint8Array(received);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return combined;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 /**
  * ALPS Crawler Orchestrator.
  *
- * Implements the efficient crawling strategy:
- * 1. Classify URLs by pattern (Strategy 1)
- * 2. Extract DOM skeleton for new patterns (Strategy 2)
- * 3. Generate ALPS descriptors via AI (Strategy 3)
+ * Phase 1 (`discover`): BFS crawl, URL pattern classification, DOM skeleton extraction,
+ *   and site transition graph construction — zero AI calls required.
+ * Phase 2 (`crawl`): Synthesizes a valid ALPS profile from discovery results via
+ *   an optional `callAI` callback (with shared cross-page context) or deterministic heuristics.
  */
 export class AlpsCrawler {
-  private urlClassifier = new UrlPatternClassifier();
-  private domExtractor = new DomSkeletonExtractor();
-  private alpsGenerator = new AlpsDescriptorGenerator();
-
-  private visitedUrls = new Set<string>();
-  private frontierQueue: string[] = [];
-  private processedPatterns = new Set<string>();
-
-  private semanticDescriptors = new Map<string, AlpsDescriptor>();
-  private stateDescriptors = new Map<string, AlpsDescriptor>();
-  private transitionDescriptors = new Map<string, AlpsDescriptor>();
-
-  private aiCallCount = 0;
+  private readonly domExtractor = new DomSkeletonExtractor();
 
   /**
-   * Crawl website and generate ALPS profile.
+   * Phase 1: Deterministically crawl a website and extract unique page skeletons and site edges.
    */
-  async crawl(options: CrawlOptions): Promise<CrawlResult> {
+  async discover(options: DiscoverOptions): Promise<DiscoveryResult> {
     const {
       startUrl,
       maxDepth = 3,
+      maxPages = 50,
+      maxPatterns = 30,
       excludePatterns = [],
-      callAI,
-      fetchHtml,
+      timeoutMs = 15000,
+      maxDurationMs = 60000,
+      allowPrivateNetwork = false,
+      delayMs = 0,
+      slugThreshold,
+      resumeState,
       onProgress,
     } = options;
 
-    // Initialize
-    this.frontierQueue.push(startUrl);
-    let currentDepth = 0;
+    const fetchHtml = options.fetchHtml ?? ((url: string) => defaultFetchHtml(url, timeoutMs, { allowPrivateNetwork }));
+    const compiledExcludes = excludePatterns.map(compileExcludePattern);
+    const urlClassifier = new UrlPatternClassifier({ slugThreshold });
 
-    while (this.frontierQueue.length > 0 && currentDepth < maxDepth) {
-      const url = this.frontierQueue.shift()!;
+    const normalizedStart = normalizeCrawlUrl(startUrl);
+    // Follows the start URL's redirect (e.g. example.com -> www.example.com) and restores it on resume
+    let scopeHost = resumeState?.scopeHost || new URL(normalizedStart).hostname;
 
-      // Skip if already visited
-      if (this.visitedUrls.has(url)) {
+    const visitedUrls = new Set<string>(
+      (resumeState?.visitedUrls ?? []).map(u => {
+        try {
+          return normalizeCrawlUrl(u);
+        } catch {
+          return u;
+        }
+      })
+    );
+    const queuedUrls = new Set<string>();
+    const frontierQueue: FrontierEntry[] = [];
+
+    /** Normalized URL when it is an in-scope, non-excluded HTML candidate; otherwise null. */
+    const toCrawlTarget = (rawUrl: string): string | null => {
+      let normalized: string;
+      let parsed: URL;
+      try {
+        normalized = normalizeCrawlUrl(rawUrl);
+        parsed = new URL(normalized);
+      } catch {
+        return null;
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return null;
+      }
+      if (parsed.hostname !== scopeHost || STATIC_ASSET_EXT_RE.test(parsed.pathname)) {
+        return null;
+      }
+      if (compiledExcludes.some(re => re.test(normalized) || re.test(parsed.pathname))) {
+        return null;
+      }
+      return normalized;
+    };
+
+    const enqueue = (rawUrl: string, depth: number) => {
+      const target = toCrawlTarget(rawUrl);
+      if (!target || visitedUrls.has(target) || queuedUrls.has(target)) {
+        return;
+      }
+      queuedUrls.add(target);
+      frontierQueue.push({ url: target, depth });
+    };
+
+    if (resumeState?.frontierQueue && resumeState.frontierQueue.length > 0) {
+      for (const entry of resumeState.frontierQueue) {
+        if (typeof entry === 'string') {
+          enqueue(entry, 0);
+        } else {
+          enqueue(entry.url, entry.depth);
+        }
+      }
+    } else {
+      enqueue(normalizedStart, 0);
+    }
+
+    const pages: DiscoveredPage[] = [];
+    const pageLinks: Array<Omit<SiteEdge, 'toPattern'>> = [];
+    const redirects = new Map<string, string>();
+    const failedUrls: FailedUrl[] = [];
+    let fetchedPages = 0;
+    const crawlStartTime = Date.now();
+
+    while (
+      frontierQueue.length > 0 &&
+      fetchedPages < maxPages &&
+      pages.length < maxPatterns &&
+      Date.now() - crawlStartTime < maxDurationMs
+    ) {
+      const entry = frontierQueue.shift()!;
+      const { url, depth } = entry;
+
+      if (visitedUrls.has(url) || depth > maxDepth) {
         continue;
       }
 
-      // Skip if matches exclude pattern
-      if (excludePatterns.some(pattern => new RegExp(pattern).test(url))) {
-        continue;
-      }
-
-      // Report progress
       onProgress?.({
         currentUrl: url,
-        discoveredUrls: this.visitedUrls.size + this.frontierQueue.length,
-        processedUrls: this.visitedUrls.size,
-        patternsFound: this.processedPatterns.size,
-        aiCallsMade: this.aiCallCount,
+        discoveredUrls: visitedUrls.size + frontierQueue.length + 1,
+        processedUrls: visitedUrls.size,
+        patternsFound: pages.length,
+        aiCallsMade: 0,
         status: 'discovering',
       });
 
-      // Mark as visited
-      this.visitedUrls.add(url);
+      visitedUrls.add(url);
 
-      // Classify URL
-      const classification = this.urlClassifier.classify(url);
-
-      // If this is a known pattern, skip AI analysis
-      if (!classification.isNewPattern) {
+      // Predict without mutating so a failed fetch never blocks other URLs of the same pattern
+      const prediction = urlClassifier.predict(url);
+      if (!prediction.isNewPattern) {
+        // Count the URL against the already-registered pattern and skip redundant fetch
+        urlClassifier.classify(url);
         continue;
       }
 
-      // New pattern - fetch and analyze
       onProgress?.({
         currentUrl: url,
-        discoveredUrls: this.visitedUrls.size + this.frontierQueue.length,
-        processedUrls: this.visitedUrls.size,
-        patternsFound: this.processedPatterns.size,
-        aiCallsMade: this.aiCallCount,
+        discoveredUrls: visitedUrls.size + frontierQueue.length,
+        processedUrls: visitedUrls.size,
+        patternsFound: pages.length,
+        aiCallsMade: 0,
         status: 'analyzing',
       });
 
+      if (delayMs > 0 && fetchedPages > 0) {
+        await sleep(delayMs);
+      }
+
+      let fetched: FetchedPage;
       try {
-        const html = await fetchHtml(url);
+        const response = await fetchHtml(url);
+        fetched = typeof response === 'string' ? { html: response, url } : response;
+      } catch (error) {
+        failedUrls.push({ url, stage: 'fetch', error: errorMessage(error) });
+        continue;
+      }
+      fetchedPages++;
 
-        // Extract DOM skeleton
-        const skeleton = this.domExtractor.extract(html, url);
+      let pageUrl = url;
+      if (fetched.url !== url) {
+        if (url === normalizedStart && URL.canParse(fetched.url)) {
+          scopeHost = new URL(fetched.url).hostname;
+        }
+        const redirectTarget = toCrawlTarget(fetched.url);
+        if (!redirectTarget) {
+          failedUrls.push({ url, stage: 'fetch', error: `Redirected outside the crawl scope: ${fetched.url}` });
+          continue;
+        }
+        if (redirectTarget !== url) {
+          redirects.set(url, redirectTarget);
+          visitedUrls.add(redirectTarget);
+          // A target that was visited but failed has no pattern yet, so this response is still analyzed
+          if (!urlClassifier.predict(redirectTarget).isNewPattern) {
+            continue;
+          }
+          pageUrl = redirectTarget;
+        }
+      }
 
-        // Add discovered links to frontier
-        for (const link of skeleton.links) {
-          if (link.type !== 'external') {
-            this.frontierQueue.push(link.href);
+      let skeleton: DomSkeleton;
+      try {
+        skeleton = this.domExtractor.extract(fetched.html, pageUrl);
+      } catch (error) {
+        failedUrls.push({ url: pageUrl, stage: 'extract', error: errorMessage(error) });
+        continue;
+      }
+      // Commit the URL pattern only after fetch & extraction succeeded
+      const fromPattern = urlClassifier.classify(pageUrl).pattern.pattern;
+
+      pages.push({
+        url: pageUrl,
+        urlPattern: fromPattern,
+        depth,
+        skeleton,
+      });
+
+      for (const link of skeleton.links) {
+        if (link.type === 'external') {
+          continue;
+        }
+        pageLinks.push({ fromPattern, href: link.url, linkText: link.text, type: link.type });
+        // Do not auto-GET action links (e.g. /logout, /items/5/delete, data-method="delete")
+        if (link.type !== 'action' && depth + 1 <= maxDepth) {
+          enqueue(link.url, depth + 1);
+        }
+      }
+    }
+
+    // Target patterns are resolved after the crawl: a pattern seen early (/docs/a) may have been
+    // generalized (/docs/{slug}) by later URLs, and an edge must point at a pattern that has a page.
+    const edges: SiteEdge[] = [];
+    const seenEdgeKeys = new Set<string>();
+    for (const link of pageLinks) {
+      const toPattern = urlClassifier.predict(redirects.get(link.href) ?? link.href).pattern.pattern;
+      const edgeKey = `${link.fromPattern}->${toPattern}|${link.type}`;
+      if (seenEdgeKeys.has(edgeKey)) {
+        continue;
+      }
+      seenEdgeKeys.add(edgeKey);
+      edges.push({ ...link, toPattern });
+    }
+
+    return {
+      startUrl: normalizedStart,
+      scopeHost,
+      pages,
+      edges,
+      patterns: urlClassifier.getPatterns(),
+      visitedUrls: Array.from(visitedUrls),
+      frontierQueue,
+      failedUrls,
+      stats: {
+        totalUrls: visitedUrls.size,
+        fetchedPages,
+        uniquePatterns: pages.length,
+        failedCount: failedUrls.length,
+      },
+    };
+  }
+
+  /**
+   * Crawl website and generate a validated, reconciled ALPS profile.
+   * Uses `callAI` when provided, or falls back to deterministic heuristic generation.
+   */
+  async crawl(options: CrawlOptions): Promise<CrawlResult> {
+    const discovery = await this.discover(options);
+    const { callAI, onProgress } = options;
+
+    // Rebuild a classifier seeded with discovered patterns for link compaction
+    const classifier = new UrlPatternClassifier({ slugThreshold: options.slugThreshold });
+    for (const page of discovery.pages) {
+      classifier.classify(page.url);
+    }
+
+    const failedUrls: FailedUrl[] = [...discovery.failedUrls];
+    let aiCallCount = 0;
+    let totalTokenChars = 0;
+    let alps: AlpsDocument;
+
+    if (callAI) {
+      const semanticDescriptors = new Map<string, AlpsDescriptor>();
+      const stateDescriptors = new Map<string, AlpsDescriptor>();
+      const transitionDescriptors = new Map<string, AlpsDescriptor>();
+      const knownStates: Array<{ id: string; urlPattern: string; title?: string }> = [];
+
+      const mergePage = (pageDesc: PageDescriptors, urlPattern: string) => {
+        for (const semantic of pageDesc.semantics) {
+          if (semantic.id && !semanticDescriptors.has(semantic.id)) {
+            semanticDescriptors.set(semantic.id, semantic);
           }
         }
+        if (pageDesc.state.id) {
+          const existing = stateDescriptors.get(pageDesc.state.id);
+          if (!existing) {
+            stateDescriptors.set(pageDesc.state.id, pageDesc.state);
+            knownStates.push({
+              id: pageDesc.state.id,
+              urlPattern,
+              title: pageDesc.state.title,
+            });
+          } else {
+            const existingRefs = new Set((existing.descriptor ?? []).map(d => d.href).filter(Boolean));
+            const merged = [...(existing.descriptor ?? [])];
+            for (const ref of pageDesc.state.descriptor ?? []) {
+              if (ref.href && !existingRefs.has(ref.href)) {
+                existingRefs.add(ref.href);
+                merged.push(ref);
+              }
+            }
+            existing.descriptor = merged;
+          }
+        }
+        for (const transition of pageDesc.transitions) {
+          if (transition.id && !transitionDescriptors.has(transition.id)) {
+            transitionDescriptors.set(transition.id, transition);
+          }
+        }
+      };
 
-        // Generate ALPS descriptors via AI
+      for (const page of discovery.pages) {
         onProgress?.({
-          currentUrl: url,
-          discoveredUrls: this.visitedUrls.size + this.frontierQueue.length,
-          processedUrls: this.visitedUrls.size,
-          patternsFound: this.processedPatterns.size,
-          aiCallsMade: this.aiCallCount,
+          currentUrl: page.url,
+          discoveredUrls: discovery.visitedUrls.length + discovery.frontierQueue.length,
+          processedUrls: discovery.visitedUrls.length,
+          patternsFound: discovery.pages.length,
+          aiCallsMade: aiCallCount,
           status: 'generating',
         });
 
-        const descriptors = await this.alpsGenerator.generate(
-          skeleton,
-          classification.pattern!.pattern,
-          callAI
-        );
+        try {
+          const context = {
+            knownStates,
+            knownSemantics: Array.from(semanticDescriptors.keys()),
+            classifier,
+          };
+          const prompt = generatePrompt(page.skeleton, page.urlPattern, context);
+          const aiResponse = await callAI(prompt);
+          aiCallCount++;
+          totalTokenChars += prompt.length + aiResponse.length;
 
-        this.aiCallCount++;
-
-        // Merge descriptors into ALPS profile
-        this.mergeDescriptors(descriptors);
-
-        // Mark pattern as processed
-        this.processedPatterns.add(classification.pattern!.pattern);
-      } catch (error) {
-        console.error(`Failed to process ${url}:`, error);
+          const descriptors = parseAIResponse(aiResponse);
+          mergePage(descriptors, page.urlPattern);
+        } catch (error) {
+          failedUrls.push({ url: page.url, stage: 'ai', error: errorMessage(error) });
+        }
       }
 
-      currentDepth++;
+      const docTitle = options.title
+        || `ALPS Profile for ${new URL(discovery.startUrl).hostname}`;
+      alps = reconcileAlpsDocument({
+        alps: {
+          title: docTitle,
+          doc: {
+            value: `Auto-generated ALPS profile from website crawl. ${discovery.pages.length} unique page pattern(s) analyzed.`,
+          },
+          descriptor: [
+            ...Array.from(semanticDescriptors.values()),
+            ...Array.from(stateDescriptors.values()),
+            ...Array.from(transitionDescriptors.values()),
+          ],
+        },
+      });
+    } else {
+      alps = buildHeuristicAlps(discovery.pages, discovery.edges, {
+        title: options.title,
+        startUrl: discovery.startUrl,
+        classifier,
+      });
     }
-
-    // Build final ALPS document
-    const alps = this.buildAlpsDocument();
 
     onProgress?.({
       currentUrl: '',
-      discoveredUrls: this.visitedUrls.size,
-      processedUrls: this.visitedUrls.size,
-      patternsFound: this.processedPatterns.size,
-      aiCallsMade: this.aiCallCount,
+      discoveredUrls: discovery.visitedUrls.length,
+      processedUrls: discovery.visitedUrls.length,
+      patternsFound: discovery.pages.length,
+      aiCallsMade: aiCallCount,
       status: 'complete',
     });
 
     return {
       alps,
+      scopeHost: discovery.scopeHost,
       stats: {
-        totalUrls: this.visitedUrls.size,
-        uniquePatterns: this.processedPatterns.size,
-        aiCallsMade: this.aiCallCount,
-        tokensEstimated: this.aiCallCount * 2000, // Rough estimate
+        totalUrls: discovery.visitedUrls.length,
+        uniquePatterns: discovery.pages.length,
+        aiCallsMade: aiCallCount,
+        tokensEstimated: Math.ceil(totalTokenChars / 4),
+        failedCount: failedUrls.length,
       },
-      visitedUrls: Array.from(this.visitedUrls),
-      frontierQueue: this.frontierQueue,
-    };
-  }
-
-  /**
-   * Merge page descriptors into the global ALPS profile.
-   */
-  private mergeDescriptors(page: PageDescriptors): void {
-    // Merge semantic descriptors (avoid duplicates)
-    for (const semantic of page.semantics) {
-      if (semantic.id && !this.semanticDescriptors.has(semantic.id)) {
-        this.semanticDescriptors.set(semantic.id, semantic);
-      }
-    }
-
-    // Add state descriptor
-    if (page.state.id) {
-      this.stateDescriptors.set(page.state.id, page.state);
-    }
-
-    // Add transitions
-    for (const transition of page.transitions) {
-      if (transition.id && !this.transitionDescriptors.has(transition.id)) {
-        this.transitionDescriptors.set(transition.id, transition);
-      }
-    }
-  }
-
-  /**
-   * Build final ALPS document from collected descriptors.
-   */
-  private buildAlpsDocument(): AlpsDocument {
-    const descriptors: AlpsDescriptor[] = [
-      // Ontology (semantic fields)
-      ...Array.from(this.semanticDescriptors.values()),
-
-      // Taxonomy (states)
-      ...Array.from(this.stateDescriptors.values()),
-
-      // Choreography (transitions)
-      ...Array.from(this.transitionDescriptors.values()),
-    ];
-
-    return {
-      alps: {
-        title: 'Generated ALPS Profile',
-        doc: {
-          value: `Auto-generated ALPS profile from website crawl. ${this.processedPatterns.size} unique page patterns analyzed.`,
-        },
-        descriptor: descriptors,
-      },
+      visitedUrls: discovery.visitedUrls,
+      frontierQueue: discovery.frontierQueue,
+      failedUrls,
+      discovery,
     };
   }
 }

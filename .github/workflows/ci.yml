@@ -44,6 +44,7 @@ jobs:
         uses: codecov/codecov-action@v5
         with:
           files: ./packages/app-state-diagram/coverage/lcov.info,./packages/mcp/coverage/lcov.info
+          disable_search: true
           fail_ci_if_error: false
 
       - name: Run demo (JSON)

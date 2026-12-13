@@ -14,7 +14,7 @@ import {
 import * as fs from "fs";
 import * as path from "path";
 import * as zlib from "zlib";
-import { fileURLToPath } from "url";
+import { fileURLToPath, pathToFileURL } from "url";
 import { exec } from "child_process";
 import { promisify } from "util";
 
@@ -35,8 +35,7 @@ import { addDescriptor, setDescriptorTags, renameDescriptor } from "./descriptor
 import { setDescriptorDoc, resolveDoc, resolveSafeLocalPath, INLINE_DOC_MAX_LENGTH } from "./doc-store.js";
 import { loadTagVocabulary } from "./tag-vocabulary.js";
 
-// Crawler package is optional (not yet published)
-// import { AlpsCrawler } from "@alps-asd/crawler";
+// Crawler package is loaded dynamically on demand in handleCrawlAndExtract()
 
 // moduleDir is only needed at runtime for reading SKILL.md
 // In tests, we'll use the embedded guide fallback
@@ -66,6 +65,7 @@ const server = new Server(
 // List available tools
 /* istanbul ignore next -- MCP framework handler not testable in unit tests */
 server.setRequestHandler(ListToolsRequestSchema, async () => {
+  const crawlerAvailable = await loadCrawler().then(() => true, () => false);
   return {
     tools: [
       {
@@ -157,7 +157,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "crawl_and_extract_alps",
-        description: "Crawl website and extract ALPS profile using efficient pattern-based analysis",
+        description: "Crawl website and extract site skeletons + baseline ALPS profile using pattern-based BFS analysis",
         inputSchema: {
           type: "object" as const,
           properties: {
@@ -167,11 +167,15 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             },
             max_depth: {
               type: "number",
-              description: "Maximum crawl depth (default: 3)",
+              description: "Maximum BFS crawl depth from start URL (default: 3)",
+            },
+            max_pages: {
+              type: "number",
+              description: "Maximum number of unique pages to fetch (default: 20)",
             },
             exclude_patterns: {
               type: "array",
-              description: "URL patterns to exclude (regex strings)",
+              description: "URL patterns to exclude (glob strings like '/admin/*' or regex strings)",
               items: {
                 type: "string",
               },
@@ -450,7 +454,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           required: ["file", "id", "newId"],
         },
       },
-    ],
+    ].filter(tool => crawlerAvailable || tool.name !== "crawl_and_extract_alps"),
   };
 });
 
@@ -945,10 +949,99 @@ export function getEmbeddedGuide(): string {
 - Always validate after generation`;
 }
 
-export async function handleCrawlAndExtract(args: Record<string, unknown> | undefined) {
+export interface CrawlerModuleLike {
+  AlpsCrawler: new () => {
+    crawl(options: {
+      startUrl: string;
+      maxDepth?: number;
+      maxPages?: number;
+      maxDurationMs?: number;
+      excludePatterns?: string[];
+      fetchHtml?: (url: string) => Promise<string>;
+    }): Promise<{
+      alps: unknown;
+      stats: {
+        totalUrls: number;
+        uniquePatterns: number;
+        aiCallsMade: number;
+        tokensEstimated: number;
+        failedCount: number;
+      };
+      visitedUrls: string[];
+      frontierQueue: unknown[];
+      failedUrls: Array<{ url: string; stage: string; error: string }>;
+      discovery: {
+        pages: Array<{
+          url: string;
+          urlPattern: string;
+          depth: number;
+          skeleton: {
+            title?: string;
+            forms: unknown[];
+            links: unknown[];
+          };
+        }>;
+        edges: Array<{
+          fromPattern: string;
+          toPattern: string;
+          type: string;
+          linkText?: string;
+        }>;
+      };
+    }>;
+  };
+}
+
+let crawlerModule: Promise<CrawlerModuleLike> | undefined;
+
+/* istanbul ignore next -- dynamic ESM loader for optional private workspace package */
+function loadCrawler(): Promise<CrawlerModuleLike> {
+  // A failed load is retried on the next call, so building the crawler takes effect without a restart
+  crawlerModule ??= importCrawler().catch(error => {
+    crawlerModule = undefined;
+    throw error;
+  });
+  return crawlerModule;
+}
+
+/**
+ * Resolves the crawler as a linked dependency or as the sibling workspace build.
+ * Nothing relative to cwd is tried: that would run code from the project the server was started in.
+ */
+/* istanbul ignore next -- dynamic ESM loader for optional private workspace package */
+async function importCrawler(): Promise<CrawlerModuleLike> {
+  const packageName: string = "@alps-asd/crawler";
+  try {
+    return await import(packageName);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ERR_MODULE_NOT_FOUND") {
+      throw error;
+    }
+  }
+  // The bin symlink resolved; the sibling build is looked up only when this server is the entry script
+  const entryScript = process.argv[1] ? fs.realpathSync(process.argv[1]) : "";
+  if (entryScript.endsWith(path.join("mcp", "dist", "index.js"))) {
+    const workspaceBuild = path.resolve(path.dirname(entryScript), "../../crawler/dist/index.js");
+    if (fs.existsSync(workspaceBuild)) {
+      return await import(pathToFileURL(workspaceBuild).href);
+    }
+  }
+  throw new Error(
+    "@alps-asd/crawler is not installed. Build packages/crawler (`pnpm --filter @alps-asd/crawler build`) in the monorepo to enable crawl_and_extract_alps."
+  );
+}
+
+export async function handleCrawlAndExtract(
+  args: Record<string, unknown> | undefined,
+  deps?: {
+    fetchHtml?: (url: string) => Promise<string>;
+    loadCrawler?: () => Promise<CrawlerModuleLike>;
+  }
+) {
   const url = args?.url as string | undefined;
-  const maxDepth = (args?.max_depth as number | undefined) ?? 3;
-  const excludePatterns = (args?.exclude_patterns as string[] | undefined) ?? [];
+  const maxDepth = args?.max_depth ?? 3;
+  const maxPages = args?.max_pages ?? 20;
+  const excludePatterns = args?.exclude_patterns ?? [];
 
   if (!url) {
     return {
@@ -957,40 +1050,98 @@ export async function handleCrawlAndExtract(args: Record<string, unknown> | unde
     };
   }
 
-  try {
-    // Note: This is a simplified implementation
-    // Full AI-powered extraction requires integration with Claude API
-    // For now, we return an error message explaining the limitation
-
+  if (typeof maxDepth !== "number" || !Number.isInteger(maxDepth) || maxDepth < 0 || maxDepth > 10) {
     return {
-      content: [{
-        type: "text",
-        text: `❌ crawl_and_extract_alps is not yet fully implemented in MCP server.
-
-**Reason**: This tool requires AI calls to analyze DOM structure and generate ALPS descriptors, which cannot be done directly within the MCP server context.
-
-**Workaround**: Use the ALPS skill instead, which can leverage AI capabilities:
-1. Activate the ALPS skill
-2. Request: "Crawl ${url} and generate ALPS profile"
-3. The skill will use the crawler library with AI integration
-
-**Alternative**: Use the CLI tool directly once implemented:
-\`\`\`bash
-asd crawl ${url} --output profile.json --max-depth ${maxDepth}
-\`\`\`
-
-**Implementation status**:
-✅ URL pattern classifier
-✅ DOM skeleton extractor
-✅ ALPS descriptor generator (AI prompt)
-⏳ MCP integration (requires AI call capability)
-⏳ CLI command
-⏳ ALPS skill integration`
-      }],
+      content: [{ type: "text", text: "Error: max_depth must be an integer between 0 and 10" }],
       isError: true,
     };
+  }
+
+  if (typeof maxPages !== "number" || !Number.isInteger(maxPages) || maxPages < 1 || maxPages > 100) {
+    return {
+      content: [{ type: "text", text: "Error: max_pages must be an integer between 1 and 100" }],
+      isError: true,
+    };
+  }
+
+  if (
+    !Array.isArray(excludePatterns) ||
+    excludePatterns.length > 50 ||
+    excludePatterns.some(p => typeof p !== "string")
+  ) {
+    return {
+      content: [{ type: "text", text: "Error: exclude_patterns must be an array of up to 50 strings" }],
+      isError: true,
+    };
+  }
+
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(url);
+  } catch {
+    return {
+      content: [{ type: "text", text: `Error: Invalid URL: ${url}` }],
+      isError: true,
+    };
+  }
+
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+    return {
+      content: [{ type: "text", text: `Error: Unsupported URL protocol: ${parsedUrl.protocol}` }],
+      isError: true,
+    };
+  }
+
+  try {
+    const { AlpsCrawler } = await (deps?.loadCrawler ?? loadCrawler)();
+    const crawler = new AlpsCrawler();
+    const result = await crawler.crawl({
+      startUrl: url,
+      maxDepth,
+      maxPages,
+      maxDurationMs: 30000,
+      excludePatterns,
+      fetchHtml: deps?.fetchHtml,
+    });
+
+    if (result.discovery.pages.length === 0 && result.failedUrls.length > 0) {
+      const { url: failedUrl, error } = result.failedUrls[0];
+      return {
+        content: [{ type: "text", text: `Error: No page could be crawled. ${failedUrl}: ${error}` }],
+        isError: true,
+      };
+    }
+
+    const patternSummary = result.discovery.pages
+      .map(
+        p =>
+          `- \`${p.urlPattern}\` (depth ${p.depth}, title: ${p.skeleton.title ?? "untitled"}, forms: ${p.skeleton.forms.length}, links: ${p.skeleton.links.length})`
+      )
+      .join("\n");
+
+    const output = `✅ Crawled ${url}
+
+## Summary
+- URLs visited: ${result.stats.totalUrls}
+- Unique page patterns: ${result.stats.uniquePatterns}
+- Failed URLs: ${result.stats.failedCount}
+- Remaining frontier URLs: ${result.frontierQueue.length}
+
+## Discovered Page Patterns
+${patternSummary || "- (none)"}
+
+## Baseline ALPS Profile (JSON)
+You can refine descriptor names, tags, and doc descriptions from the discovered structure, then validate with \`validate_alps\`.
+
+\`\`\`json
+${JSON.stringify(result.alps, null, 2)}
+\`\`\``;
+
+    return {
+      content: [{ type: "text", text: output }],
+      isError: false,
+    };
   } catch (error) {
-    /* istanbul ignore next */
     return {
       content: [{ type: "text", text: `Error: ${error instanceof Error ? error.message : error}` }],
       isError: true,

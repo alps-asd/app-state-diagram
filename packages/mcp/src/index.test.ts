@@ -424,11 +424,69 @@ describe('MCP Handler Functions', () => {
   });
 
   describe('handleCrawlAndExtract', () => {
-    it('should return not-implemented error', async () => {
-      const result = await handleCrawlAndExtract({ url: 'https://example.com' });
+    it('should crawl and return discovered patterns and baseline ALPS JSON', async () => {
+      const mockCrawl = jest.fn().mockResolvedValue({
+        alps: {
+          alps: {
+            title: 'ALPS Profile for example.com',
+            descriptor: [
+              { id: 'Home', type: 'semantic', descriptor: [{ href: '#goProducts' }] },
+              { id: 'Products', type: 'semantic' },
+              { id: 'goProducts', type: 'safe', rt: '#Products' },
+            ],
+          },
+        },
+        stats: {
+          totalUrls: 2,
+          uniquePatterns: 2,
+          aiCallsMade: 0,
+          tokensEstimated: 0,
+          failedCount: 0,
+        },
+        visitedUrls: ['https://example.com/', 'https://example.com/products'],
+        frontierQueue: [],
+        failedUrls: [],
+        discovery: {
+          pages: [
+            {
+              url: 'https://example.com/',
+              urlPattern: '/',
+              depth: 0,
+              skeleton: { title: 'Home', forms: [], links: [{ href: '/products' }] },
+            },
+          ],
+          edges: [],
+        },
+      });
 
-      expect(result.isError).toBe(true);
-      expect(result.content[0].text).toContain('not yet fully implemented');
+      const result = await handleCrawlAndExtract(
+        {
+          url: 'https://example.com',
+          max_depth: 2,
+          max_pages: 10,
+          exclude_patterns: ['/admin/*'],
+        },
+        {
+          loadCrawler: async () => ({
+            AlpsCrawler: class {
+              crawl = mockCrawl;
+            },
+          }),
+        }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(mockCrawl).toHaveBeenCalledWith(
+        expect.objectContaining({
+          startUrl: 'https://example.com',
+          maxDepth: 2,
+          maxPages: 10,
+          excludePatterns: ['/admin/*'],
+        })
+      );
+      expect(result.content[0].text).toContain('✅ Crawled https://example.com');
+      expect(result.content[0].text).toContain('Unique page patterns: 2');
+      expect(result.content[0].text).toContain('"goProducts"');
     });
 
     it('should return error when url is missing', async () => {
@@ -445,15 +503,75 @@ describe('MCP Handler Functions', () => {
       expect(result.content[0].text).toContain('Error: url is required');
     });
 
-    it('should accept optional parameters', async () => {
-      const result = await handleCrawlAndExtract({
-        url: 'https://example.com',
-        max_depth: 5,
-        exclude_patterns: ['*/admin/*', '*/login'],
-      });
+    it('should return error for invalid URL or unsupported protocol', async () => {
+      const invalid = await handleCrawlAndExtract({ url: 'not-a-url' });
+      expect(invalid.isError).toBe(true);
+      expect(invalid.content[0].text).toContain('Invalid URL');
+
+      const ftp = await handleCrawlAndExtract({ url: 'ftp://example.com' });
+      expect(ftp.isError).toBe(true);
+      expect(ftp.content[0].text).toContain('Unsupported URL protocol');
+    });
+
+    it('should validate max_depth, max_pages, and exclude_patterns ranges', async () => {
+      const badDepth = await handleCrawlAndExtract({ url: 'https://example.com', max_depth: -1 });
+      expect(badDepth.isError).toBe(true);
+      expect(badDepth.content[0].text).toContain('max_depth');
+
+      const hugeDepth = await handleCrawlAndExtract({ url: 'https://example.com', max_depth: 99 });
+      expect(hugeDepth.isError).toBe(true);
+      expect(hugeDepth.content[0].text).toContain('max_depth');
+
+      const badPages = await handleCrawlAndExtract({ url: 'https://example.com', max_pages: 0 });
+      expect(badPages.isError).toBe(true);
+      expect(badPages.content[0].text).toContain('max_pages');
+
+      const hugePages = await handleCrawlAndExtract({ url: 'https://example.com', max_pages: 500 });
+      expect(hugePages.isError).toBe(true);
+      expect(hugePages.content[0].text).toContain('max_pages');
+
+      const badExcludes = await handleCrawlAndExtract({ url: 'https://example.com', exclude_patterns: [123] });
+      expect(badExcludes.isError).toBe(true);
+      expect(badExcludes.content[0].text).toContain('exclude_patterns');
+    });
+
+    it('should return error when no page could be crawled', async () => {
+      const result = await handleCrawlAndExtract(
+        { url: 'https://example.com' },
+        {
+          loadCrawler: async () => ({
+            AlpsCrawler: class {
+              crawl = async () => ({
+                alps: { alps: { descriptor: [] } },
+                stats: { totalUrls: 1, uniquePatterns: 0, aiCalls: 0, totalTokens: 0, failedCount: 1 },
+                visitedUrls: ['https://example.com/'],
+                frontierQueue: [],
+                failedUrls: [{ url: 'https://example.com/', stage: 'fetch', error: 'HTTP 500 Internal Server Error' }],
+                discovery: { pages: [], edges: [] },
+              });
+            },
+          }),
+        }
+      );
 
       expect(result.isError).toBe(true);
-      expect(result.content[0].text).toContain('not yet fully implemented');
+      expect(result.content[0].text).toBe(
+        'Error: No page could be crawled. https://example.com/: HTTP 500 Internal Server Error'
+      );
+    });
+
+    it('should return error when crawler module cannot be loaded', async () => {
+      const result = await handleCrawlAndExtract(
+        { url: 'https://example.com' },
+        {
+          loadCrawler: async () => {
+            throw new Error('@alps-asd/crawler is not installed');
+          },
+        }
+      );
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain('@alps-asd/crawler is not installed');
     });
   });
 
