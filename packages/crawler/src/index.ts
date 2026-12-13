@@ -485,6 +485,7 @@ export class AlpsCrawler {
     const normalizedStart = normalizeCrawlUrl(startUrl);
     // Follows the start URL's redirect (e.g. example.com -> www.example.com) and restores it on resume
     let scopeHost = resumeState?.scopeHost || new URL(normalizedStart).hostname;
+    const httpsOnly = new URL(normalizedStart).protocol === 'https:';
 
     const visitedUrls = new Set<string>(
       (resumeState?.visitedUrls ?? []).map(u => {
@@ -510,6 +511,10 @@ export class AlpsCrawler {
       }
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
         return null;
+      }
+      if (httpsOnly && parsed.protocol === 'http:') {
+        parsed.protocol = 'https:';
+        normalized = parsed.href;
       }
       if (parsed.hostname !== scopeHost || STATIC_ASSET_EXT_RE.test(parsed.pathname)) {
         return null;
@@ -605,6 +610,11 @@ export class AlpsCrawler {
 
       let pageUrl = url;
       if (fetched.url !== url) {
+        // A custom fetcher (e.g. a browser) follows HTTP redirects; the request has already left, so only report it
+        if (httpsOnly && fetched.url.startsWith('http:')) {
+          failedUrls.push({ url, stage: 'fetch', error: `Redirected from HTTPS to HTTP: ${fetched.url}` });
+          continue;
+        }
         if (url === normalizedStart && URL.canParse(fetched.url)) {
           scopeHost = new URL(fetched.url).hostname;
         }

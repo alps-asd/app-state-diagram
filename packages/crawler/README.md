@@ -93,6 +93,39 @@ const result = await crawler.crawl({
 });
 ```
 
+### Crawling as a Signed-In User (Playwright)
+
+The crawler has no browser dependency. To crawl pages behind a login or rendered by JavaScript, pass a `fetchHtml` backed by a browser that is already signed in:
+
+```typescript
+import { chromium } from 'playwright';
+import { AlpsCrawler } from '@alps-asd/crawler';
+
+const browser = await chromium.launch();
+// storageState: cookies saved after signing in, e.g. with `npx playwright codegen --save-storage=state.json`
+const context = await browser.newContext({ storageState: 'state.json' });
+// Keep the session cookie off plain HTTP; a redirect to HTTP then fails and is reported in failedUrls
+await context.route('http://**', route => route.abort());
+const page = await context.newPage();
+
+const result = await new AlpsCrawler().crawl({
+  startUrl: 'https://example.com/',
+  excludePatterns: ['/logout', '/account/delete'],
+  delayMs: 500,
+  fetchHtml: async (url) => {
+    await page.goto(url, { waitUntil: 'networkidle' });
+    return { html: await page.content(), url: page.url() };
+  },
+});
+await browser.close();
+```
+
+A custom `fetchHtml` replaces the default fetcher, so its checks (private networks, the 5 MB limit, staying on HTTPS) are up to you. Before crawling as a signed-in user:
+
+- The crawler follows `GET` links and never submits forms. Links that look like actions (`/logout`, `/delete`, `data-method`) are recorded but not fetched; any other `GET` that changes data (e.g. `/cart/add?id=1`) is followed. Add such paths to `excludePatterns`.
+- Page text such as titles, headings, link text and form labels ends up in the ALPS document, including the user's name or orders.
+- Use a test account.
+
 ### Phase 1 Discovery Only & Multi-Session Resume
 
 ```typescript
@@ -147,7 +180,7 @@ const prompt = generatePrompt(skeleton, match.pattern.pattern, { classifier });
 | --- | --- | --- | --- |
 | `startUrl` | `string` | required | Entry URL (`http://` or `https://`) |
 | `maxDepth` | `number` | `3` | Maximum BFS hop depth from `startUrl` |
-| `maxPages` | `number` | `50` | Maximum number of pages to fetch |
+| `maxPages` | `number` | `50` | Maximum number of pages to fetch. One page is fetched per URL pattern: links to an analyzed pattern become edges but are not fetched, so a crawl can end below this limit (`stats.fetchedPages`, versus all URLs seen in `stats.totalUrls`) |
 | `maxPatterns` | `number` | `30` | Maximum unique URL patterns to analyze |
 | `excludePatterns` | `Array<string \| RegExp>` | `[]` | Glob strings (e.g. `'/admin/*'`, `'/login'`) or `RegExp` |
 | `fetchHtml` | `(url: string) => Promise<string \| FetchedPage>` | built-in `fetch` | Custom HTML fetcher (e.g. with auth cookies or headless browser). Return `{ html, url }` with the final URL when the fetcher follows redirects, so relative links resolve against the page that was served |
@@ -181,9 +214,10 @@ pnpm --filter @alps-asd/mcp build
 ## Limitations
 
 - Does not automatically evaluate `robots.txt`; configure `excludePatterns` and `delayMs` for polite crawling.
-- Does not execute client-side JavaScript (pass a custom `fetchHtml` backed by Playwright/Puppeteer for JS-only SPAs or authenticated pages).
+- Does not execute client-side JavaScript (pass a custom `fetchHtml` backed by a browser for JS-only SPAs or authenticated pages, see [Crawling as a Signed-In User](#crawling-as-a-signed-in-user-playwright)).
 - Only the host of `startUrl` is crawled, or the host it redirects to. Links to other hosts, subdomains included, are recorded as `type: 'external'` and are not crawled; a page that redirects to another host is reported in `failedUrls`.
 - The default fetcher rejects responses over 5 MB. It never leaves HTTPS: a redirect to HTTP on the same host is followed over HTTPS, and any other HTTPS-to-HTTP redirect is rejected.
+- A crawl that starts on HTTPS fetches same-host `http://` links over HTTPS. A custom `fetchHtml` that ends up on HTTP is reported in `failedUrls`; the request has already been sent by then.
 
 ## Development
 
