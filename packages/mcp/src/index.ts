@@ -962,6 +962,7 @@ export interface CrawlerModuleLike {
       alps: unknown;
       stats: {
         totalUrls: number;
+        fetchedPages: number;
         uniquePatterns: number;
         aiCallsMade: number;
         tokensEstimated: number;
@@ -1122,7 +1123,8 @@ export async function handleCrawlAndExtract(
     const output = `✅ Crawled ${url}
 
 ## Summary
-- URLs visited: ${result.stats.totalUrls}
+- URLs seen: ${result.stats.totalUrls}
+- Pages fetched: ${result.stats.fetchedPages}
 - Unique page patterns: ${result.stats.uniquePatterns}
 - Failed URLs: ${result.stats.failedCount}
 - Remaining frontier URLs: ${result.frontierQueue.length}

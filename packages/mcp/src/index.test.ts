@@ -438,6 +438,7 @@ describe('MCP Handler Functions', () => {
         },
         stats: {
           totalUrls: 2,
+          fetchedPages: 2,
           uniquePatterns: 2,
           aiCallsMade: 0,
           tokensEstimated: 0,
@@ -485,6 +486,7 @@ describe('MCP Handler Functions', () => {
         })
       );
       expect(result.content[0].text).toContain('✅ Crawled https://example.com');
+      expect(result.content[0].text).toContain('Pages fetched: 2');
       expect(result.content[0].text).toContain('Unique page patterns: 2');
       expect(result.content[0].text).toContain('"goProducts"');
     });

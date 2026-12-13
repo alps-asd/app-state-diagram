@@ -103,6 +103,29 @@ Hope this helps!
       expect(deriveStateIdFromPattern('/products')).toBe('Products');
       expect(deriveStateIdFromPattern('/products/{id}')).toBe('ProductDetail');
       expect(deriveStateIdFromPattern('/private/bookmark/lawyer')).toBe('PrivateBookmarkLawyer');
+      expect(deriveStateIdFromPattern('/about.html')).toBe('About');
+      expect(deriveStateIdFromPattern('/catalogue/{slug}')).toBe('CatalogueDetail');
+      expect(deriveStateIdFromPattern('/catalogue/page-{page_id}.html')).toBe('CataloguePageDetail');
+      expect(deriveStateIdFromPattern('/tokyo/a_{a_id}/l_{l_id}')).toBe('TokyoDetail');
+    });
+
+    it('drops a GET form that reloads its own page without inputs and keeps one that sends a query', () => {
+      const extractor = new DomSkeletonExtractor();
+      const build = (form: string) => buildHeuristicAlps(
+        [{ url: 'https://example.com/', urlPattern: '/', depth: 0, skeleton: extractor.extract(`<html><body>${form}</body></html>`, 'https://example.com/') }],
+        [],
+        { startUrl: 'https://example.com/' }
+      );
+
+      const basket = build('<form><button type="submit">Add to basket</button></form>');
+      expect(basket.alps.descriptor!.find(d => d.id === 'goHome')).toBeUndefined();
+
+      const search = build('<form><input name="q"><button type="submit">Search</button></form>');
+      expect(search.alps.descriptor!.find(d => d.id === 'goHome')).toMatchObject({
+        type: 'safe',
+        rt: '#Home',
+        descriptor: [{ href: '#q' }],
+      });
     });
 
     it('builds a valid ALPS document with linked states and zero UnknownState edges', () => {

@@ -6,17 +6,29 @@ import {
 
 describe('UrlPatternClassifier', () => {
   describe('normalization helpers', () => {
-    it('normalizes pathnames and removes trailing slashes except root', () => {
+    it('normalizes pathnames and removes trailing slashes and directory indexes except root', () => {
       expect(normalizePathname('/')).toBe('/');
       expect(normalizePathname('/products/')).toBe('/products');
       expect(normalizePathname('/products//123/')).toBe('/products/123');
+      expect(normalizePathname('/index.html')).toBe('/');
+      expect(normalizePathname('/docs/index.htm')).toBe('/docs');
     });
 
-    it('strips URL fragments and normalizes pathname', () => {
+    it('strips URL fragments and keeps the trailing slash the site links with', () => {
       expect(normalizeCrawlUrl('https://example.com/products/123/#details')).toBe(
+        'https://example.com/products/123/'
+      );
+      expect(normalizeCrawlUrl('https://example.com//products//123#details')).toBe(
         'https://example.com/products/123'
       );
       expect(normalizeCrawlUrl('https://example.com/#top')).toBe('https://example.com/');
+    });
+
+    it('classifies a directory index as its directory', () => {
+      const classifier = new UrlPatternClassifier();
+      classifier.classify('https://example.com/');
+
+      expect(classifier.predict('https://example.com/index.html').isNewPattern).toBe(false);
     });
   });
 
@@ -65,6 +77,18 @@ describe('UrlPatternClassifier', () => {
       const searchUsers = classifier.classify('https://example.com/users/search');
       expect(searchUsers.pattern.pattern).toBe('/users/search');
       expect(searchUsers.isNewPattern).toBe(true);
+    });
+
+    it.each([
+      ['after', ['https://example.com/tag/love/page/1', 'https://example.com/tag/plans/page/1']],
+      ['before', ['https://example.com/tag/plans/page/1', 'https://example.com/tag/love/page/1']],
+    ])('treats a keyword with child segments as a collection value %s other values', (_, urls) => {
+      const classifier = new UrlPatternClassifier();
+      const [first, second] = urls.map(url => classifier.classify(url));
+
+      expect(first.pattern.pattern).toBe('/tag/{slug}/page/{id}');
+      expect(second.pattern.pattern).toBe('/tag/{slug}/page/{id}');
+      expect(second.isNewPattern).toBe(false);
     });
   });
 

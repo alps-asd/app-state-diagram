@@ -420,6 +420,18 @@ describe('AlpsCrawler', () => {
     expect(generateDot(result.alps)).toContain('Home -> DocDetail');
   });
 
+  it('fetches links as the site writes them and does not fetch a directory index of an analyzed page', async () => {
+    const { fetchHtml, fetched } = siteFetcher({
+      'https://example.com/': '<a href="/index.html">Home</a><a href="/tag/love/">love</a>',
+      'https://example.com/tag/love/': '<a href="/">Home</a>',
+    });
+
+    const discovery = await new AlpsCrawler().discover({ startUrl: 'https://example.com/', fetchHtml });
+
+    expect(fetched).toEqual(['https://example.com/', 'https://example.com/tag/love/']);
+    expect(discovery.failedUrls).toEqual([]);
+  });
+
   it('keeps crawling when one page cannot be analyzed', async () => {
     const { fetchHtml } = createMockFetch();
     const extract = DomSkeletonExtractor.prototype.extract;
@@ -693,6 +705,30 @@ describe('defaultFetchHtml', () => {
     await expect(defaultFetchHtml(`${origin}/huge`, 15000, { allowPrivateNetwork: true })).rejects.toThrow(
       'Response body exceeds 5242880 bytes'
     );
+  });
+
+  it('keeps HTTPS when a redirect on the same host points to HTTP and rejects other downgrades', async () => {
+    const redirect = (location: string) => new Response(null, { status: 308, headers: { Location: location } });
+    const fetchSpy = jest.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(redirect('http://example.com/tag/love/'))
+      .mockResolvedValueOnce(new Response('<h1>love</h1>', { headers: { 'Content-Type': 'text/html' } }))
+      .mockResolvedValueOnce(redirect('http://cdn.example.com/tag/love/'))
+      .mockResolvedValueOnce(redirect('http://example.com/tag/love/'));
+    try {
+      await expect(defaultFetchHtml('https://example.com/tag/love', 15000, { allowPrivateNetwork: true })).resolves.toEqual({
+        html: '<h1>love</h1>',
+        url: 'https://example.com/tag/love/',
+      });
+      expect(fetchSpy.mock.calls[1][0]).toBe('https://example.com/tag/love/');
+      await expect(
+        defaultFetchHtml('https://example.com/tag/love', 15000, { allowPrivateNetwork: true })
+      ).rejects.toThrow('Redirect downgrades HTTPS to HTTP: http://cdn.example.com/tag/love/');
+      await expect(
+        defaultFetchHtml('https://example.com/tag/love/', 15000, { allowPrivateNetwork: true })
+      ).rejects.toThrow('Redirect downgrades HTTPS to HTTP: http://example.com/tag/love/');
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it('is what AlpsCrawler uses when no fetchHtml is given', async () => {

@@ -523,18 +523,25 @@ function singularizeSimple(word: string): string {
   return word;
 }
 
+const PAGE_EXT_RE = /\.(?:html?|php|aspx)$/i;
+const PARAM_RE = /\{[^}]+\}/g;
+/** A word before a parameter (`page-{page_id}`) names the state; a short prefix (`a_{a_id}`) does not */
+const NAMING_PREFIX_RE = /[a-zA-Z]{3}/;
+
 /**
  * Derive a readable PascalCase ALPS State ID from a URL pattern.
  */
 export function deriveStateIdFromPattern(urlPattern: string): string {
-  const segments = urlPattern.split('/').filter(Boolean);
+  const segments = urlPattern.split('/').filter(Boolean).map(s => s.replace(PAGE_EXT_RE, ''));
   if (segments.length === 0) {
     return 'Home';
   }
 
   const last = segments[segments.length - 1];
   const isDetail = last.includes('{');
-  const staticSegments = segments.filter(s => !s.includes('{'));
+  const staticSegments = segments
+    .map(s => (s.includes('{') ? s.replace(PARAM_RE, '') : s))
+    .filter((s, i) => !segments[i].includes('{') || NAMING_PREFIX_RE.test(s));
 
   if (staticSegments.length === 0) {
     return isDetail ? 'ResourceDetail' : 'Home';
@@ -748,6 +755,10 @@ export function buildHeuristicAlps(
       }
 
       const transType = inferFormTransitionType(form);
+      // Reloads the page with nothing to send (e.g. a JS-driven "Add to basket" button)
+      if (transType === 'safe' && form.inputs.length === 0 && actionPattern === page.urlPattern) {
+        continue;
+      }
       // A GET form leads to its action page. Where another method lands is unknown,
       // so it stays on the current state unless the action is itself a crawled page.
       const targetStateId = transType === 'safe'

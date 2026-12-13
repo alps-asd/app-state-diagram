@@ -186,7 +186,9 @@ export interface CrawlResult {
   scopeHost: string;
   /** Crawl statistics */
   stats: {
+    /** URLs seen, including those skipped because their pattern was already analyzed */
     totalUrls: number;
+    fetchedPages: number;
     uniquePatterns: number;
     aiCallsMade: number;
     tokensEstimated: number;
@@ -375,7 +377,17 @@ export async function defaultFetchHtml(
           throw new Error(`Too many redirects (>${MAX_REDIRECTS})`);
         }
         await response.body?.cancel();
-        currentUrl = new URL(location, currentUrl).href;
+        const nextUrl = new URL(location, currentUrl);
+        const previousUrl = new URL(currentUrl);
+        if (nextUrl.protocol === 'http:' && previousUrl.protocol === 'https:') {
+          // Same-host redirects keep HTTPS, as a browser with HSTS would
+          const downgraded = nextUrl.href;
+          nextUrl.protocol = 'https:';
+          if (nextUrl.host !== previousUrl.host || nextUrl.href === previousUrl.href) {
+            throw new Error(`Redirect downgrades HTTPS to HTTP: ${downgraded}`);
+          }
+        }
+        currentUrl = nextUrl.href;
         continue;
       }
 
@@ -797,6 +809,7 @@ export class AlpsCrawler {
       scopeHost: discovery.scopeHost,
       stats: {
         totalUrls: discovery.visitedUrls.length,
+        fetchedPages: discovery.stats.fetchedPages,
         uniquePatterns: discovery.pages.length,
         aiCallsMade: aiCallCount,
         tokensEstimated: Math.ceil(totalTokenChars / 4),

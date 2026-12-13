@@ -33,7 +33,9 @@ Phase 2: crawl()     [Heuristic baseline OR AI-assisted with cross-page knownCon
 | Input URL | Pattern | Notes |
 | --- | --- | --- |
 | `/cart`, `/checkout`, `/orders` | `/cart`, `/checkout`, `/orders` | Static top-level routes are never collapsed into `/{slug}` |
-| `/products/123`, `/products/456/` | `/products/{id}` | Trailing slashes normalized; matches once |
+| `/products/123`, `/products/456/` | `/products/{id}` | Trailing slashes normalized; matches once. Pages are fetched with the URL as linked |
+| `/`, `/index.html`, `/docs/index.html` | `/`, `/`, `/docs` | A directory index is its directory |
+| `/tag/love/page/1`, `/tag/plans/page/1` | `/tag/{slug}/page/{id}` | A keyword under a collection is a value when it has child segments; `/users/new` stays static |
 | `/area/13/13116/` | `/area/{id}/{id2}` | Unique parameter names (no capture overwrite) |
 | `/blog/2024/01/post1` | `/blog/{year}/{month}/{slug}` | Contextual date detection (`/products/2024` stays `/{id}`) |
 | `/tokyo/a_13116/l_1467010/` | `/tokyo/a_{a_id}/l_{l_id}` | Prefixed numeric IDs |
@@ -181,7 +183,7 @@ pnpm --filter @alps-asd/mcp build
 - Does not automatically evaluate `robots.txt`; configure `excludePatterns` and `delayMs` for polite crawling.
 - Does not execute client-side JavaScript (pass a custom `fetchHtml` backed by Playwright/Puppeteer for JS-only SPAs or authenticated pages).
 - Only the host of `startUrl` is crawled, or the host it redirects to. Links to other hosts, subdomains included, are recorded as `type: 'external'` and are not crawled; a page that redirects to another host is reported in `failedUrls`.
-- The default fetcher rejects responses over 5 MB.
+- The default fetcher rejects responses over 5 MB. It never leaves HTTPS: a redirect to HTTP on the same host is followed over HTTPS, and any other HTTPS-to-HTTP redirect is rejected.
 
 ## Development
 
