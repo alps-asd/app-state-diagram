@@ -172,7 +172,10 @@ export function parseHtml(html: string): HtmlElementNode {
     };
     stack[stack.length - 1].children.push(element);
 
-    if (RAW_TEXT_ELEMENTS.has(tag) && !selfClosing) {
+    const atDepthLimit = stack.length > MAX_NESTING_DEPTH;
+    // A hidden element at the depth limit cannot hold child elements, so its content stays inside it as raw text
+    const isRawText = RAW_TEXT_ELEMENTS.has(tag) || (atDepthLimit && NON_VISIBLE_TEXT_TAGS.has(tag));
+    if (isRawText && !selfClosing) {
       const closeRe = new RegExp(`</${tag}\\s*>`, 'gi');
       closeRe.lastIndex = pos;
       const closeMatch = closeRe.exec(html);
@@ -195,7 +198,7 @@ export function parseHtml(html: string): HtmlElementNode {
       continue;
     }
 
-    if (!selfClosing && !VOID_ELEMENTS.has(tag) && stack.length <= MAX_NESTING_DEPTH) {
+    if (!selfClosing && !VOID_ELEMENTS.has(tag) && !atDepthLimit) {
       stack.push(element);
       openTagCounts.set(tag, (openTagCounts.get(tag) ?? 0) + 1);
     }

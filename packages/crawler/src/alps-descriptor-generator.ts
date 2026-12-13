@@ -539,12 +539,16 @@ function inferFormTransitionType(form: FormInfo): 'safe' | 'unsafe' | 'idempoten
 
 const ID_WORD_RE = /[a-zA-Z0-9]/;
 const DO_PREFIXED_RE = /^Do[A-Z0-9]/;
+/** Lets a relative action be parsed for its pathname */
+const PATHNAME_BASE = 'https://example.com';
 
 function deriveFormTransitionId(form: FormInfo, type: 'safe' | 'unsafe' | 'idempotent', targetStateId: string): string {
   if (type === 'safe') {
     return `go${targetStateId}`;
   }
-  const actionPath = form.action ? new URL(form.action, 'https://example.com').pathname : '';
+  const actionPath = form.action && URL.canParse(form.action, PATHNAME_BASE)
+    ? new URL(form.action, PATHNAME_BASE).pathname
+    : '';
   // A label without ASCII words (e.g. Japanese) cannot name an id, so the next source is tried
   const source = [form.id, form.submitText, form.heading, actionPath].find(s => s && ID_WORD_RE.test(s))
     ?? targetStateId;
@@ -636,7 +640,7 @@ export function buildHeuristicAlps(
   }
 
   const classifier = options.classifier;
-  /** "METHOD actionPattern" -> transition id, so the same form on several pages is one transition */
+  /** "METHOD actionPattern name" -> transition id, so the same form on several pages is one transition */
   const formTransitionIds = new Map<string, string>();
 
   for (const page of pages) {
@@ -696,10 +700,10 @@ export function buildHeuristicAlps(
         ? registerPatternState(actionPattern)
         : patternToStateId.get(actionPattern) ?? stateId;
 
-      const formKey = `${(form.method || 'GET').toUpperCase()} ${actionPattern}`;
+      const baseId = deriveFormTransitionId(form, transType, targetStateId);
+      const formKey = `${(form.method || 'GET').toUpperCase()} ${actionPattern} ${baseId}`;
       let transId = formTransitionIds.get(formKey);
       if (!transId) {
-        const baseId = deriveFormTransitionId(form, transType, targetStateId);
         transId = baseId;
         // go<State> is shared with the link to the same page; a do* clash is a different form
         if (transType !== 'safe') {

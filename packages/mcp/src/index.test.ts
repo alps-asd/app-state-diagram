@@ -513,6 +513,31 @@ describe('MCP Handler Functions', () => {
       expect(ftp.content[0].text).toContain('Unsupported URL protocol');
     });
 
+    it('should return error when no page could be crawled', async () => {
+      const result = await handleCrawlAndExtract(
+        { url: 'https://example.com' },
+        {
+          loadCrawler: async () => ({
+            AlpsCrawler: class {
+              crawl = async () => ({
+                alps: { alps: { descriptor: [] } },
+                stats: { totalUrls: 1, uniquePatterns: 0, aiCalls: 0, totalTokens: 0, failedCount: 1 },
+                visitedUrls: ['https://example.com/'],
+                frontierQueue: [],
+                failedUrls: [{ url: 'https://example.com/', stage: 'fetch', error: 'HTTP 500 Internal Server Error' }],
+                discovery: { pages: [], edges: [] },
+              });
+            },
+          }),
+        }
+      );
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toBe(
+        'Error: No page could be crawled. https://example.com/: HTTP 500 Internal Server Error'
+      );
+    });
+
     it('should return error when crawler module cannot be loaded', async () => {
       const result = await handleCrawlAndExtract(
         { url: 'https://example.com' },

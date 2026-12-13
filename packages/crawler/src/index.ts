@@ -458,9 +458,9 @@ export class AlpsCrawler {
         }
         if (redirectTarget !== url) {
           redirects.set(url, redirectTarget);
-          const alreadyVisited = visitedUrls.has(redirectTarget);
           visitedUrls.add(redirectTarget);
-          if (alreadyVisited || !urlClassifier.predict(redirectTarget).isNewPattern) {
+          // A target that was visited but failed has no pattern yet, so this response is still analyzed
+          if (!urlClassifier.predict(redirectTarget).isNewPattern) {
             continue;
           }
           pageUrl = redirectTarget;

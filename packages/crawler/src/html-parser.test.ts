@@ -61,7 +61,7 @@ describe('html-parser', () => {
   });
 
   it('parses unclosed tags followed by stray closing tags without rescanning the open elements', () => {
-    // 200k of each took about two minutes when every closing tag scanned the whole stack
+    // Scanning the open elements for every closing tag would take minutes at this size
     const doc = parseHtml('<a href="/x">'.repeat(200_000) + '</b>'.repeat(200_000));
 
     expect(findElements(doc, el => el.tag === 'a')).toHaveLength(200_000);
@@ -72,5 +72,12 @@ describe('html-parser', () => {
 
     expect(findElements(doc, el => el.tag === 'a')).toHaveLength(1);
     expect(getTextContent(doc)).toBe('deep');
+  });
+
+  it('keeps template content hidden at the depth cap', () => {
+    const doc = parseHtml(`${'<div>'.repeat(600)}<template><a href="/hidden">Hidden</a></template><a href="/live">Live</a>`);
+
+    expect(findElements(doc, el => el.tag === 'a').map(a => a.attrs.href)).toEqual(['/live']);
+    expect(getTextContent(doc)).toBe('Live');
   });
 });

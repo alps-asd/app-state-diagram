@@ -995,7 +995,11 @@ let crawlerModule: Promise<CrawlerModuleLike> | undefined;
 
 /* istanbul ignore next -- dynamic ESM loader for optional private workspace package */
 function loadCrawler(): Promise<CrawlerModuleLike> {
-  crawlerModule ??= importCrawler();
+  // A failed load is retried on the next call, so building the crawler takes effect without a restart
+  crawlerModule ??= importCrawler().catch(error => {
+    crawlerModule = undefined;
+    throw error;
+  });
   return crawlerModule;
 }
 
@@ -1072,6 +1076,14 @@ export async function handleCrawlAndExtract(
       excludePatterns,
       fetchHtml: deps?.fetchHtml,
     });
+
+    if (result.discovery.pages.length === 0 && result.failedUrls.length > 0) {
+      const { url: failedUrl, error } = result.failedUrls[0];
+      return {
+        content: [{ type: "text", text: `Error: No page could be crawled. ${failedUrl}: ${error}` }],
+        isError: true,
+      };
+    }
 
     const patternSummary = result.discovery.pages
       .map(

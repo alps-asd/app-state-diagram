@@ -350,6 +350,29 @@ describe('AlpsCrawler', () => {
     ]);
   });
 
+  it('analyzes a redirect response whose target failed when it was fetched directly', async () => {
+    const fetchHtml = async (url: string): Promise<string | FetchedPage> => {
+      switch (url) {
+        case 'https://example.com/':
+          return '<a href="/new">New</a><a href="/old">Old</a>';
+        case 'https://example.com/old':
+          return { url: 'https://example.com/new', html: '<a href="/more">More</a>' };
+        case 'https://example.com/more':
+          return '';
+        default:
+          throw new Error('HTTP 503');
+      }
+    };
+
+    const discovery = await new AlpsCrawler().discover({ startUrl: 'https://example.com/', fetchHtml });
+
+    expect(discovery.pages.map(p => p.url)).toEqual([
+      'https://example.com/',
+      'https://example.com/new',
+      'https://example.com/more',
+    ]);
+  });
+
   it('points edges at the pattern a link belongs to once the crawl is over', async () => {
     const site: Record<string, string> = {
       'https://example.com/': ['a', 'b', 'c', 'd', 'e', 'f'].map(n => `<a href="/docs/${n}">${n}</a>`).join(''),
@@ -411,6 +434,29 @@ describe('AlpsCrawler', () => {
 
     expect(discovery.failedUrls).toEqual([]);
     expect(discovery.pages.map(p => p.urlPattern)).toEqual(['/', '/items']);
+  });
+
+  it('separates forms that post to the same action under different names', async () => {
+    const { fetchHtml } = siteFetcher({
+      'https://example.com/account': `
+        <form id="update-profile" method="post" action="/account"><input name="nickname"><button>Save</button></form>
+        <form id="delete-account" method="post" action="/account"><input name="reason"><button>Delete</button></form>
+        <form id="contact" method="post" action="http://["><button>Send</button></form>`,
+    });
+
+    const { alps } = await new AlpsCrawler().crawl({ startUrl: 'https://example.com/account', fetchHtml });
+
+    const transitions = Object.fromEntries(
+      (alps.alps.descriptor ?? [])
+        .filter(d => d.type !== 'semantic')
+        .map(d => [d.id, (d.descriptor ?? []).map(f => f.href)])
+    );
+    expect(transitions).toEqual({
+      doUpdateProfile: ['#nickname'],
+      doDeleteAccount: ['#reason'],
+      // An action that is not a URL still leaves the form its id
+      doContact: [],
+    });
   });
 
   it('keeps every distinct form as its own transition', async () => {
