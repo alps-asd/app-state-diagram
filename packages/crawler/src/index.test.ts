@@ -185,6 +185,36 @@ describe('AlpsCrawler', () => {
     ]);
   });
 
+  it('fetches a second page of a {slug} pattern and analyzes it apart when its layout differs', async () => {
+    const page = (body: string) => `<html><body><header class="site"><nav><a href="/">Home</a></nav></header>${body}</body></html>`;
+    const article = (title: string) => page(`<main class="article"><h1>${title}</h1><div class="body"><p>${title}</p></div></main>`);
+    const { fetchHtml, fetched } = siteFetcher({
+      'https://example.com/': page(`<main class="list">
+        <a href="/about/%E4%BC%9A%E7%A4%BE">会社</a><a href="/about/%E6%B2%BF%E9%9D%A9">沿革</a><a href="/about/%E6%8E%A1%E7%94%A8">採用</a>
+        <a href="/tag/%E6%B3%95%E5%BE%8B">法律</a><a href="/tag/%E7%A8%8E">税</a><a href="/tag/%E5%8A%B4%E5%83%8D">労働</a></main>`),
+      'https://example.com/about/%E4%BC%9A%E7%A4%BE': article('会社'),
+      'https://example.com/about/%E6%B2%BF%E9%9D%A9': page('<main class="timeline"><table class="history"><tr><td>1999</td></tr></table></main>'),
+      'https://example.com/about/%E6%8E%A1%E7%94%A8': page('<main class="jobs"><form action="/apply" method="post"><input name="email"></form></main>'),
+      'https://example.com/tag/%E6%B3%95%E5%BE%8B': article('法律'),
+      'https://example.com/tag/%E7%A8%8E': article('税'),
+      'https://example.com/tag/%E5%8A%B4%E5%83%8D': article('労働'),
+    });
+
+    const discovery = await new AlpsCrawler().discover({ startUrl: 'https://example.com/', fetchHtml });
+
+    expect(discovery.pages.map(p => p.urlPattern)).toEqual([
+      '/',
+      '/about/{slug}',
+      '/about/%E6%B2%BF%E9%9D%A9',
+      '/about/%E6%8E%A1%E7%94%A8',
+      '/tag/{slug}',
+    ]);
+    // The second tag page confirms /tag/{slug}; the third is not fetched
+    expect(fetched).toContain('https://example.com/tag/%E7%A8%8E');
+    expect(fetched).not.toContain('https://example.com/tag/%E5%8A%B4%E5%83%8D');
+    expect(discovery.stats.fetchedPages).toBe(6);
+  });
+
   it('retries another URL of the same pattern if the first fetch fails', async () => {
     const { fetchHtml, fetched } = createMockFetch({
       'https://shop.example.com/products/101': new Error('500 Internal Server Error'),

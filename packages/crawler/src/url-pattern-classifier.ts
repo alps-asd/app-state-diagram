@@ -222,6 +222,23 @@ export class UrlPatternClassifier {
   }
 
   /**
+   * Register the URL's path as a pattern of its own. It takes precedence over a
+   * generalized pattern that also matches it (/about/{slug}), as the most specific match.
+   */
+  registerPath(url: string): UrlClassification {
+    const pathname = normalizePathname(new URL(url).pathname);
+    const pattern: UrlPattern = {
+      pattern: pathname,
+      regex: new RegExp(`^${escapeRegex(pathname)}/?$`),
+      params: [],
+      example: url,
+      count: 1,
+    };
+    this.patterns.set(pathname, pattern);
+    return { url, normalizedPathname: pathname, pattern, params: {}, isNewPattern: true };
+  }
+
+  /**
    * Match pathname against registered patterns, preferring more specific patterns
    * (more static segments) before generalized ones.
    */

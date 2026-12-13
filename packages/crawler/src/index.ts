@@ -53,9 +53,11 @@ import * as net from 'node:net';
 import {
   UrlPatternClassifier,
   UrlPattern,
+  UrlClassification,
   normalizeCrawlUrl,
 } from './url-pattern-classifier.js';
 import { DomSkeletonExtractor, DomSkeleton } from './dom-skeleton-extractor.js';
+import { isSameLayout, pageLayout } from './page-layout.js';
 import {
   PageDescriptors,
   buildHeuristicAlps,
@@ -558,6 +560,27 @@ export class AlpsCrawler {
     const failedUrls: FailedUrl[] = [];
     let fetchedPages = 0;
     const crawlStartTime = Date.now();
+    /**
+     * Layout of the first page of each {slug} pattern, until a second page confirms the pattern.
+     * A {slug} is a guess from the URL alone: /about/%E4%BC%9A%E7%A4%BE and /about/%E6%B2%BF%E9%9D%A9
+     * may be two pages, not two values of one page.
+     */
+    const layoutToConfirm = new Map<string, Set<string>>();
+    const needsFetch = (prediction: UrlClassification) =>
+      prediction.isNewPattern || layoutToConfirm.has(prediction.pattern.pattern);
+
+    const followLinks = (skeleton: DomSkeleton, fromPattern: string, depth: number) => {
+      for (const link of skeleton.links) {
+        if (link.type === 'external') {
+          continue;
+        }
+        pageLinks.push({ fromPattern, href: link.url, linkText: link.text, type: link.type });
+        // Do not auto-GET action links (e.g. /logout, /items/5/delete, data-method="delete")
+        if (link.type !== 'action' && depth + 1 <= maxDepth) {
+          enqueue(link.url, depth + 1);
+        }
+      }
+    };
 
     while (
       frontierQueue.length > 0 &&
@@ -585,7 +608,7 @@ export class AlpsCrawler {
 
       // Predict without mutating so a failed fetch never blocks other URLs of the same pattern
       const prediction = urlClassifier.predict(url);
-      if (!prediction.isNewPattern) {
+      if (!needsFetch(prediction)) {
         // Count the URL against the already-registered pattern and skip redundant fetch
         urlClassifier.classify(url);
         continue;
@@ -637,7 +660,7 @@ export class AlpsCrawler {
           redirects.set(url, redirectTarget);
           visitedUrls.add(redirectTarget);
           // A target that was visited but failed has no pattern yet, so this response is still analyzed
-          if (!urlClassifier.predict(redirectTarget).isNewPattern) {
+          if (!needsFetch(urlClassifier.predict(redirectTarget))) {
             continue;
           }
           pageUrl = redirectTarget;
@@ -652,25 +675,28 @@ export class AlpsCrawler {
         continue;
       }
       // Commit the URL pattern only after fetch & extraction succeeded
-      const fromPattern = urlClassifier.classify(pageUrl).pattern.pattern;
+      let pattern: UrlPattern;
+      const known = urlClassifier.predict(pageUrl);
+      if (known.isNewPattern) {
+        pattern = urlClassifier.classify(pageUrl).pattern;
+        if (pattern.params.some(param => param.replace(/\d+$/, '') === 'slug')) {
+          layoutToConfirm.set(pattern.pattern, pageLayout(fetched.html));
+        }
+      } else if (isSameLayout(layoutToConfirm.get(known.pattern.pattern)!, pageLayout(fetched.html))) {
+        layoutToConfirm.delete(known.pattern.pattern);
+        followLinks(skeleton, urlClassifier.classify(pageUrl).pattern.pattern, depth);
+        continue;
+      } else {
+        pattern = urlClassifier.registerPath(pageUrl).pattern;
+      }
 
       pages.push({
         url: pageUrl,
-        urlPattern: fromPattern,
+        urlPattern: pattern.pattern,
         depth,
         skeleton,
       });
-
-      for (const link of skeleton.links) {
-        if (link.type === 'external') {
-          continue;
-        }
-        pageLinks.push({ fromPattern, href: link.url, linkText: link.text, type: link.type });
-        // Do not auto-GET action links (e.g. /logout, /items/5/delete, data-method="delete")
-        if (link.type !== 'action' && depth + 1 <= maxDepth) {
-          enqueue(link.url, depth + 1);
-        }
-      }
+      followLinks(skeleton, pattern.pattern, depth);
     }
 
     // Target patterns are resolved after the crawl: a pattern seen early (/docs/a) may have been

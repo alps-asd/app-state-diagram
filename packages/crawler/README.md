@@ -41,6 +41,9 @@ Phase 2: crawl()     [Heuristic baseline OR AI-assisted with cross-page knownCon
 | `/tokyo/a_13116/l_1467010/` | `/tokyo/a_{a_id}/l_{l_id}` | Prefixed numeric IDs |
 | `/users/alice`, `/users/bob` | `/users/{slug}` | Collection children; `/users/new` stays static |
 | `/regions/a`, `/b`, `/c`, `/d` | `/regions/{slug}` | Promoted automatically once sibling count reaches `slugThreshold` (default: `4`) |
+| `/tag/%E6%B3%95%E5%BE%8B` (`/tag/法律`) | `/tag/{slug}` | Percent-encoded text below the root; `/%E4%BC%9A%E7%A4%BE` at the root stays static |
+
+A `{slug}` is a guess from the URL alone, so the crawler fetches a second page of each `{slug}` pattern and compares the two pages' layouts (element and class paths down to 8 levels). The same layout confirms the pattern and no further page of it is fetched. A different layout makes the second page a pattern of its own (`/about/%E6%B2%BF%E9%9D%A9`), and the next page of the `{slug}` pattern is compared in turn.
 
 ### DOM Skeleton Extraction
 
@@ -182,7 +185,7 @@ const prompt = generatePrompt(skeleton, match.pattern.pattern, { classifier });
 | --- | --- | --- | --- |
 | `startUrl` | `string` | required | Entry URL (`http://` or `https://`) |
 | `maxDepth` | `number` | `3` | Maximum BFS hop depth from `startUrl` |
-| `maxPages` | `number` | `50` | Maximum number of pages to fetch. One page is fetched per URL pattern: links to an analyzed pattern become edges but are not fetched, so a crawl can end below this limit (`stats.fetchedPages`, versus all URLs seen in `stats.totalUrls`) |
+| `maxPages` | `number` | `50` | Maximum number of pages to fetch. One page is fetched per URL pattern, plus a second one per `{slug}` pattern to confirm it: other links to an analyzed pattern become edges but are not fetched, so a crawl can end below this limit (`stats.fetchedPages`, versus all URLs seen in `stats.totalUrls`) |
 | `maxPatterns` | `number` | `30` | Maximum unique URL patterns to analyze |
 | `excludePatterns` | `Array<string \| RegExp>` | `[]` | Glob strings (e.g. `'/admin/*'`, `'/login'`) or `RegExp` |
 | `fetchHtml` | `(url: string) => Promise<string \| FetchedPage>` | built-in `fetch` | Custom HTML fetcher (e.g. with auth cookies or headless browser). Return `{ html, url }` with the final URL when the fetcher follows redirects, so relative links resolve against the page that was served |
