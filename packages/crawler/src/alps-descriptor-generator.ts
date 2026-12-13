@@ -537,17 +537,19 @@ function inferFormTransitionType(form: FormInfo): 'safe' | 'unsafe' | 'idempoten
   return 'unsafe';
 }
 
+const ID_WORD_RE = /[a-zA-Z0-9]/;
+const DO_PREFIXED_RE = /^Do[A-Z0-9]/;
+
 function deriveFormTransitionId(form: FormInfo, type: 'safe' | 'unsafe' | 'idempotent', targetStateId: string): string {
-  const prefix = type === 'safe' ? 'go' : 'do';
   if (type === 'safe') {
     return `go${targetStateId}`;
   }
-  const source = form.id || form.submitText || form.heading || (form.action ? new URL(form.action, 'https://example.com').pathname : targetStateId);
+  const actionPath = form.action ? new URL(form.action, 'https://example.com').pathname : '';
+  // A label without ASCII words (e.g. Japanese) cannot name an id, so the next source is tried
+  const source = [form.id, form.submitText, form.heading, actionPath].find(s => s && ID_WORD_RE.test(s))
+    ?? targetStateId;
   const base = toPascalCase(source);
-  if (base.toLowerCase().startsWith('do')) {
-    return `do${base.slice(2) || targetStateId}`;
-  }
-  return `${prefix}${base}`;
+  return DO_PREFIXED_RE.test(base) ? `do${base.slice(2)}` : `do${base}`;
 }
 
 function inferSchemaOrgDef(fieldId: string): string | undefined {
@@ -634,6 +636,8 @@ export function buildHeuristicAlps(
   }
 
   const classifier = options.classifier;
+  /** "METHOD actionPattern" -> transition id, so the same form on several pages is one transition */
+  const formTransitionIds = new Map<string, string>();
 
   for (const page of pages) {
     const stateId = registerPatternState(page.urlPattern);
@@ -674,31 +678,36 @@ export function buildHeuristicAlps(
 
     // Forms -> transitions + semantic inputs
     for (const form of page.skeleton.forms) {
-      let targetStateId = stateId;
+      let actionPattern = page.urlPattern;
       if (form.action) {
         try {
-          const actionPattern = classifier
+          actionPattern = classifier
             ? classifier.predict(form.action).pattern.pattern
             : new URL(form.action).pathname;
-          if (patternToStateId.has(actionPattern)) {
-            targetStateId = patternToStateId.get(actionPattern)!;
-          }
         } catch {
-          // Keep current state as fallback rt
+          // Keep the current page as the action
         }
       }
 
       const transType = inferFormTransitionType(form);
-      let transId = deriveFormTransitionId(form, transType, targetStateId);
-      if (transitionsMap.has(transId)) {
-        const existing = transitionsMap.get(transId)!;
-        if (existing.type !== transType || existing.rt !== `#${targetStateId}`) {
-          let suffix = 2;
-          while (transitionsMap.has(`${transId}${suffix}`)) {
-            suffix++;
+      // A GET form leads to its action page. Where another method lands is unknown,
+      // so it stays on the current state unless the action is itself a crawled page.
+      const targetStateId = transType === 'safe'
+        ? registerPatternState(actionPattern)
+        : patternToStateId.get(actionPattern) ?? stateId;
+
+      const formKey = `${(form.method || 'GET').toUpperCase()} ${actionPattern}`;
+      let transId = formTransitionIds.get(formKey);
+      if (!transId) {
+        const baseId = deriveFormTransitionId(form, transType, targetStateId);
+        transId = baseId;
+        // go<State> is shared with the link to the same page; a do* clash is a different form
+        if (transType !== 'safe') {
+          for (let suffix = 2; transitionsMap.has(transId); suffix++) {
+            transId = `${baseId}${suffix}`;
           }
-          transId = `${transId}${suffix}`;
         }
+        formTransitionIds.set(formKey, transId);
       }
 
       const formFieldRefs: AlpsDescriptor[] = [];
@@ -712,7 +721,14 @@ export function buildHeuristicAlps(
         formFieldRefs.push({ href: `#${semId}` });
       }
 
-      if (!transitionsMap.has(transId)) {
+      const existing = transitionsMap.get(transId);
+      if (existing) {
+        const knownRefs = new Set((existing.descriptor ?? []).map(d => d.href));
+        const newRefs = formFieldRefs.filter(ref => !knownRefs.has(ref.href));
+        if (newRefs.length > 0) {
+          existing.descriptor = [...(existing.descriptor ?? []), ...newRefs];
+        }
+      } else {
         const label = form.submitText || form.heading || transId;
         transitionsMap.set(transId, {
           id: transId,

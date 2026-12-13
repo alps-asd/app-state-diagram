@@ -113,6 +113,8 @@ const nextPass = await crawler.discover({
 });
 ```
 
+Each `frontierQueue` entry is `{ url, depth }`, so a resumed session keeps counting depth from `startUrl`. Known URL patterns are not handed over: a resumed session can fetch one more page for a pattern an earlier session already analyzed.
+
 ### Using Individual Components
 
 ```typescript
@@ -145,12 +147,11 @@ const prompt = generatePrompt(skeleton, match.pattern.pattern, { classifier });
 | `maxPages` | `number` | `50` | Maximum number of pages to fetch |
 | `maxPatterns` | `number` | `30` | Maximum unique URL patterns to analyze |
 | `excludePatterns` | `Array<string \| RegExp>` | `[]` | Glob strings (e.g. `'/admin/*'`, `'/login'`) or `RegExp` |
-| `fetchHtml` | `(url: string) => Promise<string>` | built-in `fetch` | Custom HTML fetcher (e.g. with auth cookies or headless browser) |
+| `fetchHtml` | `(url: string) => Promise<string \| FetchedPage>` | built-in `fetch` | Custom HTML fetcher (e.g. with auth cookies or headless browser). Return `{ html, url }` with the final URL when the fetcher follows redirects, so relative links resolve against the page that was served |
 | `delayMs` | `number` | `0` | Delay in ms between HTTP fetches |
 | `timeoutMs` | `number` | `15000` | Timeout in ms for the default fetcher |
-| `includeSubdomains` | `boolean` | `false` | Follow links to subdomains of `startUrl` |
 | `slugThreshold` | `number` | `4` | Distinct non-root sibling count before `{slug}` promotion |
-| `resumeState` | `ResumeState` | — | `{ visitedUrls, frontierQueue }` for handover continuation |
+| `resumeState` | `ResumeState` | — | `{ visitedUrls, frontierQueue }` of an earlier `DiscoveryResult` for handover continuation |
 | `onProgress` | `(status: CrawlProgress) => void` | — | Progress callback |
 | `callAI` (`CrawlOptions`) | `(prompt: string) => Promise<string>` | — | Optional LLM callback; omits for deterministic heuristic ALPS |
 | `title` (`CrawlOptions`) | `string` | hostname-based | Title for the generated ALPS document |
@@ -176,7 +177,8 @@ pnpm --filter @alps-asd/mcp build
 
 - Does not automatically evaluate `robots.txt`; configure `excludePatterns` and `delayMs` for polite crawling.
 - Does not execute client-side JavaScript (pass a custom `fetchHtml` backed by Playwright/Puppeteer for JS-only SPAs or authenticated pages).
-- External origins are recorded as `type: 'external'` links and are not crawled.
+- Only the host of `startUrl` is crawled, or the host it redirects to. Links to other hosts, subdomains included, are recorded as `type: 'external'` and are not crawled; a page that redirects to another host is reported in `failedUrls`.
+- The default fetcher rejects responses over 5 MB.
 
 ## Development
 

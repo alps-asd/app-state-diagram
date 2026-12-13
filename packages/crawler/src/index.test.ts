@@ -1,4 +1,6 @@
-import { AlpsCrawler, compileExcludePattern } from './index.js';
+import { createServer, Server } from 'node:http';
+import { AddressInfo } from 'node:net';
+import { AlpsCrawler, DomSkeletonExtractor, FetchedPage, compileExcludePattern, defaultFetchHtml } from './index.js';
 import { AlpsValidator } from '@alps-asd/app-state-diagram/validator/index.js';
 import { generateDot } from '@alps-asd/app-state-diagram/generator/dot-generator.js';
 
@@ -86,6 +88,22 @@ function createMockFetch(overrides: Record<string, string | Error> = {}) {
     return html;
   };
   return { fetchHtml, fetched };
+}
+
+function siteFetcher(site: Record<string, string | FetchedPage>) {
+  const fetched: string[] = [];
+  const fetchHtml = async (url: string): Promise<string | FetchedPage> => {
+    fetched.push(url);
+    if (!(url in site)) {
+      throw new Error(`404 Not Found: ${url}`);
+    }
+    return site[url];
+  };
+  return { fetchHtml, fetched };
+}
+
+function docText(descriptor: { doc?: string | { value: string } }): string | undefined {
+  return typeof descriptor.doc === 'object' ? descriptor.doc.value : descriptor.doc;
 }
 
 describe('compileExcludePattern', () => {
@@ -253,5 +271,244 @@ describe('AlpsCrawler', () => {
     expect(fetched).not.toContain('https://shop.example.com/');
     expect(fetched).toContain('https://shop.example.com/cart');
     expect(discovery.pages.some(p => p.urlPattern === '/cart')).toBe(true);
+  });
+
+  it('resumes a real handover at the depth where the previous session stopped', async () => {
+    const site = {
+      'https://example.com/': '<a href="/guide">Guide</a>',
+      'https://example.com/guide': '<a href="/guide/install">Install</a>',
+      'https://example.com/guide/install': '<a href="/guide/install/linux">Linux</a>',
+      'https://example.com/guide/install/linux': '',
+    };
+    const crawler = new AlpsCrawler();
+
+    const first = await crawler.discover({
+      startUrl: 'https://example.com/',
+      maxDepth: 2,
+      maxPages: 2,
+      fetchHtml: siteFetcher(site).fetchHtml,
+    });
+    expect(first.frontierQueue).toEqual([{ url: 'https://example.com/guide/install', depth: 2 }]);
+
+    const { fetchHtml, fetched } = siteFetcher(site);
+    await crawler.discover({
+      startUrl: 'https://example.com/',
+      maxDepth: 2,
+      fetchHtml,
+      resumeState: { visitedUrls: first.visitedUrls, frontierQueue: first.frontierQueue },
+    });
+    expect(fetched).toEqual(['https://example.com/guide/install']);
+  });
+
+  it('follows a redirect of the start URL to its canonical host and crawls from there', async () => {
+    const { fetchHtml } = siteFetcher({
+      'https://example.com/': {
+        url: 'https://www.example.com/',
+        html: '<a href="https://www.example.com/about">About</a><a href="/contact">Contact</a>',
+      },
+      'https://www.example.com/about': '<a href="/">Home</a>',
+      'https://www.example.com/contact': '',
+    });
+
+    const discovery = await new AlpsCrawler().discover({ startUrl: 'https://example.com/', fetchHtml });
+
+    expect(discovery.failedUrls).toEqual([]);
+    expect(discovery.pages.map(p => p.url)).toEqual([
+      'https://www.example.com/',
+      'https://www.example.com/about',
+      'https://www.example.com/contact',
+    ]);
+    expect(discovery.edges.map(e => `${e.fromPattern} -> ${e.toPattern}`)).toEqual([
+      '/ -> /about',
+      '/ -> /contact',
+      '/about -> /',
+    ]);
+  });
+
+  it('records a redirected page under its final URL and does not analyze a redirect that leaves the site', async () => {
+    const { fetchHtml } = siteFetcher({
+      'https://example.com/': '<a href="/old">Old</a><a href="/sso">Sign in</a><a href="/top">Top</a>',
+      'https://example.com/old': { url: 'https://example.com/new', html: '<h1>New</h1>' },
+      'https://example.com/sso': { url: 'https://idp.example.net/login', html: '<form action="/session" method="post"></form>' },
+      'https://example.com/top': { url: 'https://example.com/', html: '' },
+    });
+
+    const discovery = await new AlpsCrawler().discover({ startUrl: 'https://example.com/', fetchHtml });
+
+    expect(discovery.pages.map(p => p.url)).toEqual(['https://example.com/', 'https://example.com/new']);
+    expect(discovery.failedUrls).toEqual([
+      {
+        url: 'https://example.com/sso',
+        stage: 'fetch',
+        error: 'Redirected outside the crawl scope: https://idp.example.net/login',
+      },
+    ]);
+    expect(discovery.edges.map(e => `${e.fromPattern} -> ${e.toPattern}`)).toEqual([
+      '/ -> /new',
+      '/ -> /sso',
+      '/ -> /',
+    ]);
+  });
+
+  it('points edges at the pattern a link belongs to once the crawl is over', async () => {
+    const site: Record<string, string> = {
+      'https://example.com/': ['a', 'b', 'c', 'd', 'e', 'f'].map(n => `<a href="/docs/${n}">${n}</a>`).join(''),
+    };
+    for (const name of ['a', 'b', 'c', 'd', 'e', 'f']) {
+      site[`https://example.com/docs/${name}`] = '<a href="/">Home</a>';
+    }
+
+    const result = await new AlpsCrawler().crawl({
+      startUrl: 'https://example.com/',
+      fetchHtml: siteFetcher(site).fetchHtml,
+    });
+
+    const pagePatterns = result.discovery.pages.map(p => p.urlPattern);
+    expect(pagePatterns).toContain('/docs/{slug}');
+    expect(result.discovery.edges.filter(e => !pagePatterns.includes(e.toPattern))).toEqual([]);
+    expect((result.alps.alps.descriptor ?? []).filter(d => docText(d) === 'Referenced target state (not crawled)')).toEqual([]);
+    expect(generateDot(result.alps)).toContain('Home -> DocDetail');
+  });
+
+  it('keeps crawling when one page cannot be analyzed', async () => {
+    const { fetchHtml } = createMockFetch();
+    const extract = DomSkeletonExtractor.prototype.extract;
+    const spy = jest.spyOn(DomSkeletonExtractor.prototype, 'extract').mockImplementation(function (
+      this: DomSkeletonExtractor,
+      html: string,
+      baseUrl: string
+    ) {
+      if (baseUrl.endsWith('/cart')) {
+        throw new Error('unparsable page');
+      }
+      return extract.call(this, html, baseUrl);
+    });
+
+    try {
+      const discovery = await new AlpsCrawler().discover({
+        startUrl: 'https://shop.example.com/',
+        maxDepth: 1,
+        excludePatterns: ['/admin/*'],
+        fetchHtml,
+      });
+
+      expect(discovery.failedUrls).toEqual([
+        { url: 'https://shop.example.com/cart', stage: 'extract', error: 'unparsable page' },
+      ]);
+      expect(discovery.pages.map(p => p.urlPattern)).toEqual(['/', '/products', '/checkout']);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('analyzes a page with thousands of unclosed elements', async () => {
+    const { fetchHtml } = siteFetcher({
+      'https://example.com/': `<ul>${'<li><a href="/items">Items</a>'.repeat(6000)}</ul>`,
+      'https://example.com/items': '',
+    });
+
+    const discovery = await new AlpsCrawler().discover({ startUrl: 'https://example.com/', fetchHtml });
+
+    expect(discovery.failedUrls).toEqual([]);
+    expect(discovery.pages.map(p => p.urlPattern)).toEqual(['/', '/items']);
+  });
+
+  it('keeps every distinct form as its own transition', async () => {
+    const { fetchHtml } = siteFetcher({
+      'https://example.com/': `<a href="/about">About</a>
+        <form action="/search" method="get"><input name="q"><button>Search</button></form>
+        <form action="/contact" method="post"><input name="message"><button>送信</button></form>
+        <form action="/newsletter/join" method="post"><input name="email"><button>登録する</button></form>
+        <form action="/files/export" method="post"><button>Download</button></form>`,
+      'https://example.com/about': `<a href="/">Home</a>
+        <form action="/search" method="get"><input name="q"><input name="lang"><button>Search</button></form>
+        <form action="/feedback" method="post"><button>Submit</button></form>
+        <form action="/survey" method="post"><button>Submit</button></form>`,
+    });
+
+    const { alps } = await new AlpsCrawler().crawl({ startUrl: 'https://example.com/', fetchHtml });
+
+    expect(new AlpsValidator().validate(alps).errors).toEqual([]);
+    const transitions = Object.fromEntries(
+      (alps.alps.descriptor ?? [])
+        .filter(d => d.type !== 'semantic')
+        .map(d => [d.id, `${docText(d)} -> ${d.rt} ${(d.descriptor ?? []).map(f => f.href).join(' ')}`.trim()])
+    );
+    expect(transitions).toEqual({
+      goAbout: 'Navigate to About (/about) -> #About',
+      goHome: 'Navigate to Home (/) -> #Home',
+      // A GET form goes to its action page even when that page was not crawled, with the fields of every page
+      goSearch: 'GET https://example.com/search -> #Search #q #lang',
+      // Labels without ASCII words are named after the action path
+      doContact: 'POST https://example.com/contact -> #Home #message',
+      doNewsletterJoin: 'POST https://example.com/newsletter/join -> #Home #email',
+      doDownload: 'POST https://example.com/files/export -> #Home',
+      doSubmit: 'POST https://example.com/feedback -> #About',
+      doSubmit2: 'POST https://example.com/survey -> #About',
+    });
+  });
+});
+
+describe('defaultFetchHtml', () => {
+  let server: Server;
+  let origin: string;
+
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      switch (req.url) {
+        case '/':
+          res.writeHead(302, { Location: '/home' }).end();
+          return;
+        case '/home':
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end('<a href="/about">About</a>');
+          return;
+        case '/about':
+          res.writeHead(200, { 'Content-Type': 'text/html' }).end('<h1>About</h1>');
+          return;
+        case '/huge':
+          res.writeHead(200, { 'Content-Type': 'text/html' });
+          for (let i = 0; i < 6; i++) {
+            res.write('x'.repeat(1024 * 1024));
+          }
+          res.end();
+          return;
+        case '/image':
+          res.writeHead(200, { 'Content-Type': 'image/png' }).end('PNG');
+          return;
+        case '/empty':
+          res.writeHead(204).end();
+          return;
+        default:
+          res.writeHead(404).end();
+      }
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterAll(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  });
+
+  it('returns the HTML with the URL it was served from after redirects', async () => {
+    await expect(defaultFetchHtml(`${origin}/`)).resolves.toEqual({
+      html: '<a href="/about">About</a>',
+      url: `${origin}/home`,
+    });
+    await expect(defaultFetchHtml(`${origin}/empty`)).resolves.toEqual({ html: '', url: `${origin}/empty` });
+  });
+
+  it('rejects error statuses, non-HTML content and bodies over 5 MB', async () => {
+    await expect(defaultFetchHtml(`${origin}/missing`)).rejects.toThrow('HTTP 404');
+    await expect(defaultFetchHtml(`${origin}/image`)).rejects.toThrow('Unsupported Content-Type: image/png');
+    await expect(defaultFetchHtml(`${origin}/huge`)).rejects.toThrow('Response body exceeds 5242880 bytes');
+  });
+
+  it('is what AlpsCrawler uses when no fetchHtml is given', async () => {
+    const discovery = await new AlpsCrawler().discover({ startUrl: `${origin}/`, delayMs: 1 });
+
+    expect(discovery.pages.map(p => p.url)).toEqual([`${origin}/home`, `${origin}/about`]);
+    expect(discovery.edges.map(e => `${e.fromPattern} -> ${e.toPattern}`)).toEqual(['/home -> /about']);
   });
 });

@@ -51,4 +51,26 @@ describe('html-parser', () => {
     expect(findElements(doc, el => el.tag === 'form')).toHaveLength(0);
     expect(findElements(doc, el => el.tag === 'a').map(a => a.attrs.href)).toEqual(['/live']);
   });
+
+  it('closes back to the nearest open tag of the same name and ignores stray closing tags', () => {
+    const doc = parseHtml('<div><p>a<div>b</div></span>c</p></div><a href="/x">x</a>');
+
+    expect(doc.children.map(c => (c.type === 'element' ? c.tag : 'text'))).toEqual(['div', 'a']);
+    const [outer] = findElements(doc, el => el.tag === 'div');
+    expect(getTextContent(outer)).toBe('a b c');
+  });
+
+  it('parses unclosed tags followed by stray closing tags without rescanning the open elements', () => {
+    // 200k of each took about two minutes when every closing tag scanned the whole stack
+    const doc = parseHtml('<a href="/x">'.repeat(200_000) + '</b>'.repeat(200_000));
+
+    expect(findElements(doc, el => el.tag === 'a')).toHaveLength(200_000);
+  });
+
+  it('caps nesting depth so deeply nested markup can be walked recursively', () => {
+    const doc = parseHtml('<div>'.repeat(5000) + '<a href="/deep">deep</a>');
+
+    expect(findElements(doc, el => el.tag === 'a')).toHaveLength(1);
+    expect(getTextContent(doc)).toBe('deep');
+  });
 });

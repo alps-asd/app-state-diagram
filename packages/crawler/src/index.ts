@@ -73,6 +73,12 @@ export interface ResumeState {
   frontierQueue?: Array<string | FrontierEntry>;
 }
 
+export interface FetchedPage {
+  html: string;
+  /** URL the HTML was served from, after redirects */
+  url: string;
+}
+
 export interface DiscoverOptions {
   /** Starting URL */
   startUrl: string;
@@ -84,14 +90,15 @@ export interface DiscoverOptions {
   maxPatterns?: number;
   /** URL patterns to exclude (glob strings like '/admin/*' or RegExp) */
   excludePatterns?: Array<string | RegExp>;
-  /** Fetch HTML function (defaults to Node built-in fetch with timeout & Content-Type check) */
-  fetchHtml?: (url: string) => Promise<string>;
+  /**
+   * Fetch HTML function (defaults to Node built-in fetch with timeout, Content-Type check and size limit).
+   * Return a `FetchedPage` when the fetcher follows redirects, so links resolve against the final URL.
+   */
+  fetchHtml?: (url: string) => Promise<string | FetchedPage>;
   /** Polite delay in milliseconds between HTTP fetches (default: 0) */
   delayMs?: number;
   /** Timeout in milliseconds for defaultFetchHtml (default: 15000) */
   timeoutMs?: number;
-  /** Whether to crawl subdomains of startUrl's hostname (default: false) */
-  includeSubdomains?: boolean;
   /** Threshold of sibling segments before generalizing to {slug} (default: 4) */
   slugThreshold?: number;
   /** Optional handover state from a previous crawl session */
@@ -142,7 +149,7 @@ export interface SiteEdge {
 
 export interface FailedUrl {
   url: string;
-  stage: 'fetch' | 'ai';
+  stage: 'fetch' | 'extract' | 'ai';
   error: string;
 }
 
@@ -152,7 +159,7 @@ export interface DiscoveryResult {
   edges: SiteEdge[];
   patterns: UrlPattern[];
   visitedUrls: string[];
-  frontierQueue: string[];
+  frontierQueue: FrontierEntry[];
   failedUrls: FailedUrl[];
   stats: {
     totalUrls: number;
@@ -176,7 +183,7 @@ export interface CrawlResult {
   /** URLs visited (for handover) */
   visitedUrls: string[];
   /** Remaining URLs in queue (for handover) */
-  frontierQueue: string[];
+  frontierQueue: FrontierEntry[];
   /** URLs that failed during fetch or AI extraction */
   failedUrls: FailedUrl[];
   /** Full Phase 1 discovery output (pages, skeletons, site edges) */
@@ -185,6 +192,7 @@ export interface CrawlResult {
 
 const STATIC_ASSET_EXT_RE = /\.(?:png|jpe?g|gif|svg|webp|ico|bmp|avif|css|m?js|map|pdf|zip|tar|gz|tgz|rar|7z|mp3|mp4|webm|ogg|wav|woff2?|ttf|eot|otf|xml|json|csv|txt)$/i;
 const REGEX_META_RE = /[\\^$+()[\]{}|]/;
+const MAX_HTML_BYTES = 5 * 1024 * 1024;
 
 /**
  * Compile an exclude pattern (glob string, regex literal string, or RegExp) into a RegExp.
@@ -229,9 +237,10 @@ export function compileExcludePattern(pattern: string | RegExp): RegExp {
 }
 
 /**
- * Default HTML fetcher using Node 20+ built-in fetch with timeout and HTML Content-Type validation.
+ * Default HTML fetcher using Node 20+ built-in fetch with timeout, HTML Content-Type validation
+ * and a 5 MB body limit.
  */
-export async function defaultFetchHtml(url: string, timeoutMs = 15000): Promise<string> {
+export async function defaultFetchHtml(url: string, timeoutMs = 15000): Promise<FetchedPage> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -250,20 +259,36 @@ export async function defaultFetchHtml(url: string, timeoutMs = 15000): Promise<
     if (contentType && !/text\/html|application\/xhtml\+xml/i.test(contentType)) {
       throw new Error(`Unsupported Content-Type: ${contentType}`);
     }
-    return await response.text();
+    return { html: await readTextWithLimit(response, MAX_HTML_BYTES), url: response.url || url };
   } finally {
     clearTimeout(timer);
   }
 }
 
-function isSameScope(candidateHost: string, startHost: string, includeSubdomains: boolean): boolean {
-  if (candidateHost === startHost) {
-    return true;
+async function readTextWithLimit(response: Response, maxBytes: number): Promise<string> {
+  if (!response.body) {
+    return '';
   }
-  if (!includeSubdomains) {
-    return false;
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let received = 0;
+  let text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) {
+      return text + decoder.decode();
+    }
+    received += value.byteLength;
+    if (received > maxBytes) {
+      await reader.cancel();
+      throw new Error(`Response body exceeds ${maxBytes} bytes`);
+    }
+    text += decoder.decode(value, { stream: true });
   }
-  return candidateHost.endsWith(`.${startHost}`);
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function sleep(ms: number): Promise<void> {
@@ -293,7 +318,6 @@ export class AlpsCrawler {
       excludePatterns = [],
       timeoutMs = 15000,
       delayMs = 0,
-      includeSubdomains = false,
       slugThreshold,
       resumeState,
       onProgress,
@@ -304,7 +328,8 @@ export class AlpsCrawler {
     const urlClassifier = new UrlPatternClassifier({ slugThreshold });
 
     const normalizedStart = normalizeCrawlUrl(startUrl);
-    const startHost = new URL(normalizedStart).hostname;
+    // Follows the start URL's redirect (e.g. example.com -> www.example.com)
+    let scopeHost = new URL(normalizedStart).hostname;
 
     const visitedUrls = new Set<string>(
       (resumeState?.visitedUrls ?? []).map(u => {
@@ -318,32 +343,35 @@ export class AlpsCrawler {
     const queuedUrls = new Set<string>();
     const frontierQueue: FrontierEntry[] = [];
 
-    const enqueue = (rawUrl: string, depth: number) => {
+    /** Normalized URL when it is an in-scope, non-excluded HTML candidate; otherwise null. */
+    const toCrawlTarget = (rawUrl: string): string | null => {
       let normalized: string;
       let parsed: URL;
       try {
         normalized = normalizeCrawlUrl(rawUrl);
         parsed = new URL(normalized);
       } catch {
-        return;
+        return null;
       }
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        return;
+        return null;
       }
-      if (!isSameScope(parsed.hostname, startHost, includeSubdomains)) {
-        return;
-      }
-      if (STATIC_ASSET_EXT_RE.test(parsed.pathname)) {
-        return;
-      }
-      if (visitedUrls.has(normalized) || queuedUrls.has(normalized)) {
-        return;
+      if (parsed.hostname !== scopeHost || STATIC_ASSET_EXT_RE.test(parsed.pathname)) {
+        return null;
       }
       if (compiledExcludes.some(re => re.test(normalized) || re.test(parsed.pathname))) {
+        return null;
+      }
+      return normalized;
+    };
+
+    const enqueue = (rawUrl: string, depth: number) => {
+      const target = toCrawlTarget(rawUrl);
+      if (!target || visitedUrls.has(target) || queuedUrls.has(target)) {
         return;
       }
-      queuedUrls.add(normalized);
-      frontierQueue.push({ url: normalized, depth });
+      queuedUrls.add(target);
+      frontierQueue.push({ url: target, depth });
     };
 
     if (resumeState?.frontierQueue && resumeState.frontierQueue.length > 0) {
@@ -359,8 +387,8 @@ export class AlpsCrawler {
     }
 
     const pages: DiscoveredPage[] = [];
-    const edges: SiteEdge[] = [];
-    const seenEdgeKeys = new Set<string>();
+    const pageLinks: Array<Omit<SiteEdge, 'toPattern'>> = [];
+    const redirects = new Map<string, string>();
     const failedUrls: FailedUrl[] = [];
     let fetchedPages = 0;
 
@@ -408,59 +436,77 @@ export class AlpsCrawler {
         await sleep(delayMs);
       }
 
-      let html: string;
+      let fetched: FetchedPage;
       try {
-        html = await fetchHtml(url);
+        const response = await fetchHtml(url);
+        fetched = typeof response === 'string' ? { html: response, url } : response;
       } catch (error) {
-        failedUrls.push({
-          url,
-          stage: 'fetch',
-          error: error instanceof Error ? error.message : String(error),
-        });
+        failedUrls.push({ url, stage: 'fetch', error: errorMessage(error) });
         continue;
       }
-
       fetchedPages++;
-      const skeleton = this.domExtractor.extract(html, url);
+
+      let pageUrl = url;
+      if (fetched.url !== url) {
+        if (url === normalizedStart && URL.canParse(fetched.url)) {
+          scopeHost = new URL(fetched.url).hostname;
+        }
+        const redirectTarget = toCrawlTarget(fetched.url);
+        if (!redirectTarget) {
+          failedUrls.push({ url, stage: 'fetch', error: `Redirected outside the crawl scope: ${fetched.url}` });
+          continue;
+        }
+        if (redirectTarget !== url) {
+          redirects.set(url, redirectTarget);
+          const alreadyVisited = visitedUrls.has(redirectTarget);
+          visitedUrls.add(redirectTarget);
+          if (alreadyVisited || !urlClassifier.predict(redirectTarget).isNewPattern) {
+            continue;
+          }
+          pageUrl = redirectTarget;
+        }
+      }
+
+      let skeleton: DomSkeleton;
+      try {
+        skeleton = this.domExtractor.extract(fetched.html, pageUrl);
+      } catch (error) {
+        failedUrls.push({ url: pageUrl, stage: 'extract', error: errorMessage(error) });
+        continue;
+      }
       // Commit the URL pattern only after fetch & extraction succeeded
-      const committed = urlClassifier.classify(url);
-      const fromPattern = committed.pattern.pattern;
+      const fromPattern = urlClassifier.classify(pageUrl).pattern.pattern;
 
       pages.push({
-        url,
+        url: pageUrl,
         urlPattern: fromPattern,
         depth,
         skeleton,
       });
 
-      // Record site edges and enqueue concrete same-scope URLs within maxDepth
       for (const link of skeleton.links) {
         if (link.type === 'external') {
           continue;
         }
-        let targetPattern: string;
-        try {
-          targetPattern = urlClassifier.predict(link.url).pattern.pattern;
-        } catch {
-          continue;
-        }
-
-        const edgeKey = `${fromPattern}->${targetPattern}|${link.type}`;
-        if (!seenEdgeKeys.has(edgeKey)) {
-          seenEdgeKeys.add(edgeKey);
-          edges.push({
-            fromPattern,
-            toPattern: targetPattern,
-            href: link.url,
-            linkText: link.text,
-            type: link.type,
-          });
-        }
-
+        pageLinks.push({ fromPattern, href: link.url, linkText: link.text, type: link.type });
         if (depth + 1 <= maxDepth) {
           enqueue(link.url, depth + 1);
         }
       }
+    }
+
+    // Target patterns are resolved after the crawl: a pattern seen early (/docs/a) may have been
+    // generalized (/docs/{slug}) by later URLs, and an edge must point at a pattern that has a page.
+    const edges: SiteEdge[] = [];
+    const seenEdgeKeys = new Set<string>();
+    for (const link of pageLinks) {
+      const toPattern = urlClassifier.predict(redirects.get(link.href) ?? link.href).pattern.pattern;
+      const edgeKey = `${link.fromPattern}->${toPattern}|${link.type}`;
+      if (seenEdgeKeys.has(edgeKey)) {
+        continue;
+      }
+      seenEdgeKeys.add(edgeKey);
+      edges.push({ ...link, toPattern });
     }
 
     return {
@@ -469,7 +515,7 @@ export class AlpsCrawler {
       edges,
       patterns: urlClassifier.getPatterns(),
       visitedUrls: Array.from(visitedUrls),
-      frontierQueue: frontierQueue.map(e => e.url),
+      frontierQueue,
       failedUrls,
       stats: {
         totalUrls: visitedUrls.size,
@@ -563,11 +609,7 @@ export class AlpsCrawler {
           const descriptors = parseAIResponse(aiResponse);
           mergePage(descriptors, page.urlPattern);
         } catch (error) {
-          failedUrls.push({
-            url: page.url,
-            stage: 'ai',
-            error: error instanceof Error ? error.message : String(error),
-          });
+          failedUrls.push({ url: page.url, stage: 'ai', error: errorMessage(error) });
         }
       }
 

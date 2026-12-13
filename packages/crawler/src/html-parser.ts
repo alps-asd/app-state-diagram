@@ -28,6 +28,9 @@ const RAW_TEXT_ELEMENTS = new Set(['script', 'style', 'textarea', 'title']);
 
 const NON_VISIBLE_TEXT_TAGS = new Set(['script', 'style', 'noscript', 'template']);
 
+/** Elements opened below this depth become leaves, so tree walkers can recurse safely (browsers cap at 512 too). */
+const MAX_NESTING_DEPTH = 512;
+
 const NAMED_ENTITIES: Record<string, string> = {
   amp: '&',
   lt: '<',
@@ -86,6 +89,7 @@ export function parseHtml(html: string): HtmlElementNode {
     children: [],
   };
   const stack: HtmlElementNode[] = [root];
+  const openTagCounts = new Map<string, number>();
   const len = html.length;
   let pos = 0;
 
@@ -127,12 +131,16 @@ export function parseHtml(html: string): HtmlElementNode {
         break;
       }
       const closeTag = html.slice(lt + 2, end).trim().toLowerCase();
-      // Pop up to the nearest matching open tag (without popping root)
-      for (let i = stack.length - 1; i > 0; i--) {
-        if (stack[i].tag === closeTag) {
-          stack.length = i;
-          break;
+      // Stray closing tags must not scan the stack: thousands of them would make parsing quadratic
+      if (openTagCounts.get(closeTag)) {
+        let top = stack.length - 1;
+        while (stack[top].tag !== closeTag) {
+          top--;
         }
+        for (let i = stack.length - 1; i >= top; i--) {
+          openTagCounts.set(stack[i].tag, openTagCounts.get(stack[i].tag)! - 1);
+        }
+        stack.length = top;
       }
       pos = end + 1;
       continue;
@@ -187,8 +195,9 @@ export function parseHtml(html: string): HtmlElementNode {
       continue;
     }
 
-    if (!selfClosing && !VOID_ELEMENTS.has(tag)) {
+    if (!selfClosing && !VOID_ELEMENTS.has(tag) && stack.length <= MAX_NESTING_DEPTH) {
       stack.push(element);
+      openTagCounts.set(tag, (openTagCounts.get(tag) ?? 0) + 1);
     }
   }
 
