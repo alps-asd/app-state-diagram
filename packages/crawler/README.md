@@ -56,7 +56,9 @@ Phase 2: crawl()     [Heuristic baseline OR AI-assisted with cross-page knownCon
 
 ### Zero-AI Baseline Crawl
 
-Produces a valid, diagram-ready ALPS document (0 errors in `@alps-asd/app-state-diagram` validator, all transitions linked from `state.descriptor`):
+Produces a valid, diagram-ready ALPS draft (0 errors in `@alps-asd/app-state-diagram` validator, all transitions linked from `state.descriptor`).
+
+A site shows its structure, not its domain vocabulary, so the draft does not name anything. State and transition ids are placeholders derived from URL patterns (`/author/{slug}` becomes `AuthorDetail`, a link to it `goAuthorDetail`) and have no `title`. Each `doc` holds what the crawler saw, for whoever names them: a sample URL, the page title and headings, the link texts and the submit button. Form fields keep the labels the site shows as their `title`. Name the descriptors and add the data each page shows before using the profile.
 
 ```typescript
 import { AlpsCrawler } from '@alps-asd/crawler';

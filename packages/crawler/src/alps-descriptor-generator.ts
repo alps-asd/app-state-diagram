@@ -575,6 +575,12 @@ function inferFormTransitionType(form: FormInfo): 'safe' | 'unsafe' | 'idempoten
 
 const ID_WORD_RE = /[a-zA-Z0-9]/;
 const DO_PREFIXED_RE = /^Do[A-Z0-9]/;
+const MAX_EVIDENCE_TEXTS = 5;
+
+function quoteTexts(texts: Iterable<string>): string {
+  return [...texts].slice(0, MAX_EVIDENCE_TEXTS).map(t => `"${t}"`).join(', ');
+}
+
 /** Lets a relative action be parsed for its pathname */
 const PATHNAME_BASE = 'https://example.com';
 
@@ -679,6 +685,16 @@ export function buildHeuristicAlps(
   const classifier = options.classifier;
   /** "METHOD actionPattern name" -> transition id, so the same form on several pages is one transition */
   const formTransitionIds = new Map<string, string>();
+  /** Link texts seen per transition: evidence for the client that names it */
+  const linkTextsByTransition = new Map<string, Set<string>>();
+  const noteLinkText = (transId: string, text: string | undefined) => {
+    if (!text) {
+      return;
+    }
+    const texts = linkTextsByTransition.get(transId) ?? new Set<string>();
+    texts.add(text);
+    linkTextsByTransition.set(transId, texts);
+  };
 
   for (const page of pages) {
     const stateId = registerPatternState(page.urlPattern);
@@ -716,10 +732,10 @@ export function buildHeuristicAlps(
             id: transId,
             type: transType,
             rt: `#${targetStateId}`,
-            ...(edge.linkText ? { title: edge.linkText } : {}),
             doc: { value: `Action link to ${edge.toPattern}` },
           });
         }
+        noteLinkText(transId, edge.linkText);
         pushStateRef(transId);
         continue;
       }
@@ -734,10 +750,10 @@ export function buildHeuristicAlps(
           id: transId,
           type: 'safe',
           rt: `#${targetStateId}`,
-          ...(edge.linkText ? { title: edge.linkText } : {}),
           doc: { value: `Navigate to ${targetStateId} (${edge.toPattern})` },
         });
       }
+      noteLinkText(transId, edge.linkText);
       pushStateRef(transId);
     }
 
@@ -798,32 +814,51 @@ export function buildHeuristicAlps(
           existing.descriptor = [...(existing.descriptor ?? []), ...newRefs];
         }
       } else {
-        const label = form.submitText || form.heading || transId;
+        const docParts = [`${form.method || 'GET'} ${form.action || page.urlPattern}`];
+        if (form.heading) {
+          docParts.push(`Form heading: "${form.heading}"`);
+        }
+        if (form.submitText) {
+          docParts.push(`Submit button: "${form.submitText}"`);
+        }
         transitionsMap.set(transId, {
           id: transId,
           type: transType,
           rt: `#${targetStateId}`,
-          title: label,
-          doc: {
-            value: `${form.method || 'GET'} ${form.action || page.urlPattern}`,
-          },
+          doc: { value: docParts.join('. ') },
           ...(formFieldRefs.length > 0 ? { descriptor: formFieldRefs } : {}),
         });
       }
       pushStateRef(transId);
     }
 
+    const { title, description, headings = [] } = page.skeleton;
+    const stateDocParts = [`Page state for ${page.urlPattern}`, `Sample URL: ${page.url}`];
+    if (title) {
+      stateDocParts.push(`Page title: "${title}"`);
+    }
+    const mainHeadings = headings.filter(h => h.level <= 2).map(h => h.text);
+    if (mainHeadings.length > 0) {
+      stateDocParts.push(`Headings: ${quoteTexts(mainHeadings)}`);
+    }
+    if (description) {
+      stateDocParts.push(`Description: "${description}"`);
+    }
     statesMap.set(stateId, {
       id: stateId,
       type: 'semantic',
-      ...(page.skeleton.title ? { title: page.skeleton.title } : {}),
-      doc: {
-        value: page.skeleton.description || `Page state for ${page.urlPattern}`,
-      },
+      doc: { value: stateDocParts.join('. ') },
       ...(stateRefIds.length > 0
         ? { descriptor: stateRefIds.map(id => ({ href: `#${id}` })) }
         : {}),
     });
+  }
+
+  for (const [transId, texts] of linkTextsByTransition) {
+    const transition = transitionsMap.get(transId);
+    if (transition?.doc && typeof transition.doc === 'object') {
+      transition.doc = { value: `${transition.doc.value}. Link text: ${quoteTexts(texts)}` };
+    }
   }
 
   const docTitle = options.title

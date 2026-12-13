@@ -548,16 +548,16 @@ describe('AlpsCrawler', () => {
         .map(d => [d.id, `${docText(d)} -> ${d.rt} ${(d.descriptor ?? []).map(f => f.href).join(' ')}`.trim()])
     );
     expect(transitions).toEqual({
-      goAbout: 'Navigate to About (/about) -> #About',
-      goHome: 'Navigate to Home (/) -> #Home',
+      goAbout: 'Navigate to About (/about). Link text: "About" -> #About',
+      goHome: 'Navigate to Home (/). Link text: "Home" -> #Home',
       // A GET form goes to its action page even when that page was not crawled, with the fields of every page
-      goSearch: 'GET https://example.com/search -> #Search #q #lang',
+      goSearch: 'GET https://example.com/search. Submit button: "Search" -> #Search #q #lang',
       // Labels without ASCII words are named after the action path
-      doContact: 'POST https://example.com/contact -> #Home #message',
-      doNewsletterJoin: 'POST https://example.com/newsletter/join -> #Home #email',
-      doDownload: 'POST https://example.com/files/export -> #Home',
-      doSubmit: 'POST https://example.com/feedback -> #About',
-      doSubmit2: 'POST https://example.com/survey -> #About',
+      doContact: 'POST https://example.com/contact. Submit button: "送信" -> #Home #message',
+      doNewsletterJoin: 'POST https://example.com/newsletter/join. Submit button: "登録する" -> #Home #email',
+      doDownload: 'POST https://example.com/files/export. Submit button: "Download" -> #Home',
+      doSubmit: 'POST https://example.com/feedback. Submit button: "Submit" -> #About',
+      doSubmit2: 'POST https://example.com/survey. Submit button: "Submit" -> #About',
     });
   });
   it('restores the redirected crawl host when resuming via resumeState.scopeHost', async () => {

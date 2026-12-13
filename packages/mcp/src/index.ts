@@ -978,6 +978,7 @@ export interface CrawlerModuleLike {
           depth: number;
           skeleton: {
             title?: string;
+            headings?: Array<{ level: number; text: string }>;
             forms: unknown[];
             links: unknown[];
           };
@@ -1113,11 +1114,27 @@ export async function handleCrawlAndExtract(
       };
     }
 
+    const linkTextsByPattern = new Map<string, Set<string>>();
+    for (const edge of result.discovery.edges) {
+      if (edge.linkText) {
+        const texts = linkTextsByPattern.get(edge.toPattern) ?? new Set<string>();
+        texts.add(edge.linkText);
+        linkTextsByPattern.set(edge.toPattern, texts);
+      }
+    }
+    const quote = (texts: Iterable<string>) => [...texts].slice(0, 5).map(t => `"${t}"`).join(", ");
     const patternSummary = result.discovery.pages
-      .map(
-        p =>
-          `- \`${p.urlPattern}\` (depth ${p.depth}, title: ${p.skeleton.title ?? "untitled"}, forms: ${p.skeleton.forms.length}, links: ${p.skeleton.links.length})`
-      )
+      .map(p => {
+        const headings = (p.skeleton.headings ?? []).filter(h => h.level <= 2).map(h => h.text);
+        const linkTexts = linkTextsByPattern.get(p.urlPattern);
+        return [
+          `- \`${p.urlPattern}\` (forms: ${p.skeleton.forms.length}, links: ${p.skeleton.links.length})`,
+          `  - Sample URL: ${p.url}`,
+          ...(p.skeleton.title ? [`  - Page title: "${p.skeleton.title}"`] : []),
+          ...(headings.length > 0 ? [`  - Headings: ${quote(headings)}`] : []),
+          ...(linkTexts ? [`  - Linked as: ${quote(linkTexts)}`] : []),
+        ].join("\n");
+      })
       .join("\n");
 
     const output = `✅ Crawled ${url}
@@ -1132,8 +1149,10 @@ export async function handleCrawlAndExtract(
 ## Discovered Page Patterns
 ${patternSummary || "- (none)"}
 
-## Baseline ALPS Profile (JSON)
-You can refine descriptor names, tags, and doc descriptions from the discovered structure, then validate with \`validate_alps\`.
+## Draft ALPS Profile (JSON)
+State and transition ids are placeholders derived from URL patterns (e.g. \`/author/{slug}\` -> \`AuthorDetail\`) and have no title; form fields keep the labels the site shows.
+The site shows its structure, not the domain vocabulary: name the states, transitions and the data each page shows from the evidence above and in each \`doc\`.
+Save the JSON to a file, rename with \`alps_rename\`, write docs with \`alps_set_doc\`, add semantic descriptors with \`alps_add_descriptor\`, add titles by editing the file, then validate with \`validate_alps\`.
 
 \`\`\`json
 ${JSON.stringify(result.alps, null, 2)}

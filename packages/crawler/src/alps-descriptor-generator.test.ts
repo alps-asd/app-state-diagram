@@ -128,6 +128,36 @@ Hope this helps!
       });
     });
 
+    it('leaves states and transitions unnamed and records what the site showed in doc', () => {
+      const extractor = new DomSkeletonExtractor();
+      const page = (url: string, pattern: string, html: string) => ({
+        url, urlPattern: pattern, depth: 0, skeleton: extractor.extract(html, url),
+      });
+      const alps = buildHeuristicAlps(
+        [
+          page('https://example.com/', '/', '<title>Quotes</title><h1>Quotes</h1><h3>Top tags</h3><a href="/author/ada">(about)</a>'),
+          page('https://example.com/page/2/', '/page/{id}', '<title>Quotes</title><a href="/author/ada">Ada Lovelace</a>'),
+        ],
+        [
+          { fromPattern: '/', toPattern: '/author/{slug}', href: 'https://example.com/author/ada', linkText: '(about)', type: 'navigation' },
+          { fromPattern: '/page/{id}', toPattern: '/author/{slug}', href: 'https://example.com/author/ada', linkText: 'Ada Lovelace', type: 'navigation' },
+        ],
+        { startUrl: 'https://example.com/' }
+      );
+      const byId = (id: string) => alps.alps.descriptor!.find(d => d.id === id);
+
+      expect(byId('Home')).toMatchObject({
+        doc: { value: 'Page state for /. Sample URL: https://example.com/. Page title: "Quotes". Headings: "Quotes"' },
+      });
+      expect(byId('Home')).not.toHaveProperty('title');
+      expect(byId('goAuthorDetail')).toEqual({
+        id: 'goAuthorDetail',
+        type: 'safe',
+        rt: '#AuthorDetail',
+        doc: { value: 'Navigate to AuthorDetail (/author/{slug}). Link text: "(about)", "Ada Lovelace"' },
+      });
+    });
+
     it('builds a valid ALPS document with linked states and zero UnknownState edges', () => {
       const extractor = new DomSkeletonExtractor();
       const home = extractor.extract(
