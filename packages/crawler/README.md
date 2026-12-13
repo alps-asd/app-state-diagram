@@ -2,7 +2,13 @@
 
 Website crawler that extracts DOM skeletons, site transition graphs, and valid [ALPS](http://alps.io/) profiles from existing websites with zero runtime dependencies.
 
-> **Workspace package**: `@alps-asd/crawler` is currently a private package inside the `app-state-diagram` monorepo (`"private": true`). Build it from the repository root with `pnpm --filter @alps-asd/crawler build`.
+## Installation
+
+```bash
+npm install @alps-asd/crawler
+```
+
+To work on it inside the `app-state-diagram` monorepo, build it from the repository root with `pnpm --filter @alps-asd/crawler build`.
 
 ## Requirements
 
@@ -169,7 +175,7 @@ const prompt = generatePrompt(skeleton, match.pattern.pattern, { classifier });
 
 ## MCP Integration
 
-`@alps-asd/mcp` dynamically loads `@alps-asd/crawler` when built in the monorepo to power the `crawl_and_extract_alps` tool:
+`@alps-asd/mcp` dynamically loads `@alps-asd/crawler` to power the `crawl_and_extract_alps` tool. It is not a dependency of `@alps-asd/mcp`: the tool is listed only when the server can import the crawler. In the monorepo, build both:
 
 ```bash
 pnpm --filter @alps-asd/crawler build
@@ -178,7 +184,7 @@ pnpm --filter @alps-asd/mcp build
 
 ## Limitations
 
-- Does not automatically evaluate `robots.txt`; configure `excludePatterns` and `delayMs` for polite crawling.
+- Does not read or apply `robots.txt`, and sends a fixed `User-Agent` (`@alps-asd/crawler/<version>`). Before crawling, check the site's `robots.txt` and terms of use, then configure `excludePatterns`, `delayMs`, and a `fetchHtml` that sets the `User-Agent` you want to identify as. Sites may give different rules to different user agents.
 - Does not execute client-side JavaScript (pass a custom `fetchHtml` backed by Playwright/Puppeteer for JS-only SPAs or authenticated pages).
 - Only the host of `startUrl` is crawled, or the host it redirects to. Links to other hosts, subdomains included, are recorded as `type: 'external'` and are not crawled; a page that redirects to another host is reported in `failedUrls`.
 - The default fetcher rejects responses over 5 MB.

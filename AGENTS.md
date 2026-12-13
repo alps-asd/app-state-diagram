@@ -12,7 +12,7 @@ app-state-diagram is a TypeScript monorepo that generates visual state diagrams 
 packages/
 ├── app-state-diagram/  # @alps-asd/app-state-diagram - Main CLI tool
 ├── mcp/                # @alps-asd/mcp - MCP Server for AI integration
-└── crawler/            # @alps-asd/crawler (private) - Website crawler for ALPS extraction
+└── crawler/            # @alps-asd/crawler - Website crawler for ALPS extraction
 ```
 
 - Root is a pnpm workspace (`pnpm-workspace.yaml`, `tsconfig.base.json`, pnpm 9) targeting Node 20+.
