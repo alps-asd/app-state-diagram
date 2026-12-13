@@ -453,12 +453,7 @@ describe('MCP Handler Functions', () => {
               url: 'https://example.com/',
               urlPattern: '/',
               depth: 0,
-              skeleton: {
-                title: 'Shop',
-                headings: [{ level: 1, text: 'Welcome' }, { level: 3, text: 'Footer' }],
-                forms: [],
-                links: [{ href: '/products' }],
-              },
+              skeleton: { title: 'Shop', forms: [], links: [{ href: '/products' }] },
             },
             {
               url: 'https://example.com/products',
@@ -503,7 +498,7 @@ describe('MCP Handler Functions', () => {
       expect(result.content[0].text).toContain('Pages fetched: 2');
       expect(result.content[0].text).toContain('Unique page patterns: 2');
       expect(result.content[0].text).toContain(
-        '- `/` (forms: 0, links: 1)\n  - Sample URL: https://example.com/\n  - Page title: "Shop"\n  - Headings: "Welcome"\n'
+        '- `/` (forms: 0, links: 1)\n  - Sample URL: https://example.com/\n- `/products`'
       );
       expect(result.content[0].text).toContain(
         '- `/products` (forms: 0, links: 0)\n  - Sample URL: https://example.com/products\n  - Linked as: "All products", "Shop now"\n'

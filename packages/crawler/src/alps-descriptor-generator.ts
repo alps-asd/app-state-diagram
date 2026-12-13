@@ -685,6 +685,16 @@ export function buildHeuristicAlps(
   const classifier = options.classifier;
   /** "METHOD actionPattern name" -> transition id, so the same form on several pages is one transition */
   const formTransitionIds = new Map<string, string>();
+  // A title or heading on several pages (site name, sidebar) does not tell pages apart
+  const pageCountByText = new Map<string, number>();
+  for (const { skeleton } of pages) {
+    for (const text of new Set([skeleton.title, ...(skeleton.headings ?? []).map(h => h.text)])) {
+      if (text) {
+        pageCountByText.set(text, (pageCountByText.get(text) ?? 0) + 1);
+      }
+    }
+  }
+  const isDistinctive = (text: string) => pageCountByText.get(text) === 1;
   /** Link texts seen per transition: evidence for the client that names it */
   const linkTextsByTransition = new Map<string, Set<string>>();
   const noteLinkText = (transId: string, text: string | undefined) => {
@@ -834,12 +844,12 @@ export function buildHeuristicAlps(
 
     const { title, description, headings = [] } = page.skeleton;
     const stateDocParts = [`Page state for ${page.urlPattern}`, `Sample URL: ${page.url}`];
-    if (title) {
+    if (title && isDistinctive(title)) {
       stateDocParts.push(`Page title: "${title}"`);
     }
-    const mainHeadings = headings.filter(h => h.level <= 2).map(h => h.text);
-    if (mainHeadings.length > 0) {
-      stateDocParts.push(`Headings: ${quoteTexts(mainHeadings)}`);
+    const pageHeadings = headings.map(h => h.text).filter(isDistinctive);
+    if (pageHeadings.length > 0) {
+      stateDocParts.push(`Headings: ${quoteTexts(pageHeadings)}`);
     }
     if (description) {
       stateDocParts.push(`Description: "${description}"`);

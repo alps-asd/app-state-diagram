@@ -146,8 +146,9 @@ Hope this helps!
       );
       const byId = (id: string) => alps.alps.descriptor!.find(d => d.id === id);
 
+      // "Quotes" is on both pages, so only the h3 tells the home page apart
       expect(byId('Home')).toMatchObject({
-        doc: { value: 'Page state for /. Sample URL: https://example.com/. Page title: "Quotes". Headings: "Quotes"' },
+        doc: { value: 'Page state for /. Sample URL: https://example.com/. Headings: "Top tags"' },
       });
       expect(byId('Home')).not.toHaveProperty('title');
       expect(byId('goAuthorDetail')).toEqual({

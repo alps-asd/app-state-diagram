@@ -978,7 +978,6 @@ export interface CrawlerModuleLike {
           depth: number;
           skeleton: {
             title?: string;
-            headings?: Array<{ level: number; text: string }>;
             forms: unknown[];
             links: unknown[];
           };
@@ -1125,13 +1124,10 @@ export async function handleCrawlAndExtract(
     const quote = (texts: Iterable<string>) => [...texts].slice(0, 5).map(t => `"${t}"`).join(", ");
     const patternSummary = result.discovery.pages
       .map(p => {
-        const headings = (p.skeleton.headings ?? []).filter(h => h.level <= 2).map(h => h.text);
         const linkTexts = linkTextsByPattern.get(p.urlPattern);
         return [
           `- \`${p.urlPattern}\` (forms: ${p.skeleton.forms.length}, links: ${p.skeleton.links.length})`,
           `  - Sample URL: ${p.url}`,
-          ...(p.skeleton.title ? [`  - Page title: "${p.skeleton.title}"`] : []),
-          ...(headings.length > 0 ? [`  - Headings: ${quote(headings)}`] : []),
           ...(linkTexts ? [`  - Linked as: ${quote(linkTexts)}`] : []),
         ].join("\n");
       })
@@ -1151,7 +1147,7 @@ ${patternSummary || "- (none)"}
 
 ## Draft ALPS Profile (JSON)
 State and transition ids are placeholders derived from URL patterns (e.g. \`/author/{slug}\` -> \`AuthorDetail\`) and have no title; form fields keep the labels the site shows.
-The site shows its structure, not the domain vocabulary: name the states, transitions and the data each page shows from the evidence above and in each \`doc\`.
+The site shows its structure, not the domain vocabulary: name the states, transitions and the data each page shows from the evidence above and in each \`doc\` (page titles and headings that tell pages apart, link texts, submit buttons).
 Save the JSON to a file, rename with \`alps_rename\`, write docs with \`alps_set_doc\`, add semantic descriptors with \`alps_add_descriptor\`, add titles by editing the file, then validate with \`validate_alps\`.
 
 \`\`\`json
