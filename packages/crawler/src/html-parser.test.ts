@@ -83,6 +83,7 @@ describe('html-parser', () => {
 
   it('decodes arrows and typographic quotes used in pagination and titles', () => {
     expect(decodeHtmlEntities('Next &rarr; &larr; Previous &ldquo;quote&rdquo;')).toBe('Next → ← Previous “quote”');
+    expect(decodeHtmlEntities('&lArr; &rArr; &hArr;')).toBe('⇐ ⇒ ⇔');
   });
 
   it('does not resolve Object.prototype properties as HTML entities and decodes &yen;', () => {

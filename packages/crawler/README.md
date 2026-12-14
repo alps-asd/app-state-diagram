@@ -109,7 +109,7 @@ import { AlpsCrawler } from '@alps-asd/crawler';
 const browser = await chromium.launch();
 // storageState: cookies saved after signing in, e.g. with `npx playwright codegen --save-storage=state.json`
 const context = await browser.newContext({ storageState: 'state.json' });
-// Keep the session cookie off plain HTTP; the crawler then asks for the HTTPS URL a redirect pointed at
+// Block direct requests to plain HTTP; the crawler asks for the HTTPS URL a redirect pointed at
 await context.route('http://**', route => route.abort());
 const page = await context.newPage();
 
@@ -128,6 +128,7 @@ await browser.close();
 A custom `fetchHtml` replaces the default fetcher, so its checks (private networks, the 5 MB limit, staying on HTTPS) are up to you. Before crawling as a signed-in user:
 
 - The crawler follows `GET` links and never submits forms. Links that look like actions (`/logout`, `/delete`, `data-method`) are recorded but not fetched; any other `GET` that changes data (e.g. `/cart/add?id=1`) is followed. Add such paths to `excludePatterns`.
+- The route above may not run for a redirect hop from HTTPS to HTTP that the browser follows itself (not verified). Make the session cookie `Secure` so the browser never sends it over HTTP.
 - Page text such as titles, headings, link text and form labels ends up in the ALPS document, including the user's name or orders.
 - Use a test account.
 

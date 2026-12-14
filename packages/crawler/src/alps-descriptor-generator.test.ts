@@ -6,6 +6,7 @@ import {
   deriveStateIdFromPattern,
 } from './alps-descriptor-generator.js';
 import { DomSkeletonExtractor } from './dom-skeleton-extractor.js';
+import { UrlPatternClassifier } from './url-pattern-classifier.js';
 import { AlpsValidator } from '@alps-asd/app-state-diagram/validator/index.js';
 import { generateDot } from '@alps-asd/app-state-diagram/generator/dot-generator.js';
 
@@ -126,6 +127,51 @@ Hope this helps!
         rt: '#Home',
         descriptor: [{ href: '#q' }],
       });
+    });
+
+    it('keeps an empty GET form that leads to another page of the same pattern', () => {
+      const extractor = new DomSkeletonExtractor();
+      const url = 'https://example.com/products/123';
+      const classifier = new UrlPatternClassifier();
+      classifier.classify(url);
+      const alps = buildHeuristicAlps(
+        [{
+          url,
+          urlPattern: '/products/{id}',
+          depth: 0,
+          skeleton: extractor.extract('<html><body><form action="/products/456"><button type="submit">Next product</button></form></body></html>', url),
+        }],
+        [],
+        { startUrl: url, classifier }
+      );
+
+      expect(alps.alps.descriptor!.find(d => d.rt === '#ProductDetail')).toMatchObject({ type: 'safe' });
+    });
+
+    it('adds the form heading and submit text to a transition a link created first', () => {
+      const extractor = new DomSkeletonExtractor();
+      const url = 'https://example.com/';
+      const alps = buildHeuristicAlps(
+        [{
+          url,
+          urlPattern: '/',
+          depth: 0,
+          skeleton: extractor.extract(
+            '<html><body><a href="/search">Search</a><form action="/search"><input name="q"><button type="submit">Find</button></form></body></html>',
+            url
+          ),
+        }, {
+          url: 'https://example.com/search',
+          urlPattern: '/search',
+          depth: 1,
+          skeleton: extractor.extract('<html><body><h1>Results</h1></body></html>', 'https://example.com/search'),
+        }],
+        [{ fromPattern: '/', toPattern: '/search', href: 'https://example.com/search', linkText: 'Search', type: 'navigation' }],
+        { startUrl: url }
+      );
+
+      const doc = alps.alps.descriptor!.find(d => d.id === 'goSearch')?.doc;
+      expect(typeof doc === 'object' ? doc.value : doc).toContain('Submit button: "Find"');
     });
 
     it('leaves states and transitions unnamed and records what the site showed in doc', () => {

@@ -253,16 +253,18 @@ export class UrlPatternClassifier {
 
       const segments = pattern.pattern.split('/').filter(Boolean);
       const isRootSlug = segments.length === 1 && segments[0] === '{slug}';
-      const lastSegment = segments[segments.length - 1];
       const params: Record<string, string> = {};
       let collidesWithStaticKeyword = false;
       pattern.params.forEach((paramName, index) => {
         const value = match[index + 1];
         params[paramName] = value;
         if (paramName.replace(/\d+$/, '') === 'slug') {
-          // Action routes are leaves (/users/new); a keyword with child segments is a value (/tag/plans/page/1)
-          const isLeaf = lastSegment.includes(`{${paramName}}`);
-          if (isLeaf && STATIC_ACTION_KEYWORDS.has(value.toLowerCase())) {
+          // Action routes are leaves (/users/new); only below a collection parent is a keyword with child
+          // segments a value (/tag/plans/page/1), elsewhere (/account/new/details) it is a page of its own
+          const paramIndex = segments.findIndex(segment => segment.includes(`{${paramName}}`));
+          const isLeaf = paramIndex === segments.length - 1;
+          const isCollectionChild = paramIndex > 0 && COLLECTION_PARENTS.has(segments[paramIndex - 1].toLowerCase());
+          if ((isLeaf || !isCollectionChild) && STATIC_ACTION_KEYWORDS.has(value.toLowerCase())) {
             collidesWithStaticKeyword = true;
           } else if (isRootSlug && !this.isRootDynamicSlug(value)) {
             collidesWithStaticKeyword = true;

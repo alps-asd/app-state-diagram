@@ -57,6 +57,11 @@ const NAMED_ENTITIES = new Map<string, string>([
   ['uarr', '↑'],
   ['darr', '↓'],
   ['harr', '↔'],
+  ['lArr', '⇐'],
+  ['rArr', '⇒'],
+  ['uArr', '⇑'],
+  ['dArr', '⇓'],
+  ['hArr', '⇔'],
   ['lsquo', '‘'],
   ['rsquo', '’'],
   ['ldquo', '“'],
@@ -84,7 +89,7 @@ export function decodeHtmlEntities(input: string): string {
       const code = parseInt(entity.slice(1), 10);
       return Number.isFinite(code) ? safeFromCodePoint(code, match) : match;
     }
-    const named = NAMED_ENTITIES.get(entity.toLowerCase());
+    const named = NAMED_ENTITIES.get(entity) ?? NAMED_ENTITIES.get(entity.toLowerCase());
     return named !== undefined ? named : match;
   });
 }

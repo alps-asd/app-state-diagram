@@ -781,8 +781,10 @@ export function buildHeuristicAlps(
       }
 
       const transType = inferFormTransitionType(form);
-      // Reloads the page with nothing to send (e.g. a JS-driven "Add to basket" button)
-      if (transType === 'safe' && form.inputs.length === 0 && actionPattern === page.urlPattern) {
+      // Reloads the page with nothing to send (e.g. a JS-driven "Add to basket" button); another URL of
+      // the same pattern (/products/456 from /products/123) is a link to a different page
+      const reloadsPage = !form.action || form.action.split('#')[0] === page.url.split('#')[0];
+      if (transType === 'safe' && form.inputs.length === 0 && actionPattern === page.urlPattern && reloadsPage) {
         continue;
       }
       // A GET form leads to its action page. Where another method lands is unknown,
@@ -816,21 +818,28 @@ export function buildHeuristicAlps(
         formFieldRefs.push({ href: `#${semId}` });
       }
 
+      const formEvidence: string[] = [];
+      if (form.heading) {
+        formEvidence.push(`Form heading: "${form.heading}"`);
+      }
+      if (form.submitText) {
+        formEvidence.push(`Submit button: "${form.submitText}"`);
+      }
+
       const existing = transitionsMap.get(transId);
       if (existing) {
+        const doc = typeof existing.doc === 'object' ? existing.doc.value : existing.doc;
+        const newEvidence = formEvidence.filter(line => !doc?.includes(line));
+        if (newEvidence.length > 0) {
+          existing.doc = { value: [doc, ...newEvidence].filter(Boolean).join('. ') };
+        }
         const knownRefs = new Set((existing.descriptor ?? []).map(d => d.href));
         const newRefs = formFieldRefs.filter(ref => !knownRefs.has(ref.href));
         if (newRefs.length > 0) {
           existing.descriptor = [...(existing.descriptor ?? []), ...newRefs];
         }
       } else {
-        const docParts = [`${form.method || 'GET'} ${form.action || page.urlPattern}`];
-        if (form.heading) {
-          docParts.push(`Form heading: "${form.heading}"`);
-        }
-        if (form.submitText) {
-          docParts.push(`Submit button: "${form.submitText}"`);
-        }
+        const docParts = [`${form.method || 'GET'} ${form.action || page.urlPattern}`, ...formEvidence];
         transitionsMap.set(transId, {
           id: transId,
           type: transType,

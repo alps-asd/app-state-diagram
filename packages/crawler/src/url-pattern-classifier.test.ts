@@ -58,6 +58,16 @@ describe('UrlPatternClassifier', () => {
       ]);
     });
 
+    it('keeps an action keyword apart from a {slug} that is not a collection child', () => {
+      const classifier = new UrlPatternClassifier();
+
+      expect(classifier.classify('https://example.com/account/%E3%81%82/details').pattern.pattern).toBe('/account/{slug}/details');
+
+      const newAccount = classifier.classify('https://example.com/account/new/details');
+      expect(newAccount.pattern.pattern).toBe('/account/new/details');
+      expect(newAccount.isNewPattern).toBe(true);
+    });
+
     it('keeps static action keywords distinct even after a collection {slug} is registered', () => {
       const classifier = new UrlPatternClassifier();
 
