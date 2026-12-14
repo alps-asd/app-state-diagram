@@ -435,6 +435,83 @@ describe('AlpsCrawler', () => {
     ]);
   });
 
+  it('does not rewrite an HTTP link with an explicit port, and stops re-fetching at maxPages', async () => {
+    const { fetchHtml, fetched } = siteFetcher({
+      'https://example.com/': '<a href="http://example.com:8080/app">App</a><a href="/a">A</a><a href="/b">B</a>',
+      'https://example.com/a': { url: 'http://example.com/a/', html: '' },
+      'https://example.com/a/': '<h1>A</h1>',
+      'https://example.com/b': '<h1>B</h1>',
+    });
+
+    const discovery = await new AlpsCrawler().discover({ startUrl: 'https://example.com/', maxPages: 2, fetchHtml });
+
+    expect(fetched).toEqual(['https://example.com/', 'https://example.com/a']);
+    expect(discovery.stats.fetchedPages).toBe(2);
+    expect(discovery.failedUrls).toEqual([
+      { url: 'https://example.com/a', stage: 'fetch', error: 'Page limit reached before fetching https://example.com/a/' },
+    ]);
+  });
+
+  it('points an edge at the redirect target of a link written with http', async () => {
+    const { fetchHtml } = siteFetcher({
+      'https://example.com/': '<a href="http://example.com/old">Old</a>',
+      'https://example.com/old': { url: 'https://example.com/new', html: '<h1>New</h1>' },
+    });
+
+    const discovery = await new AlpsCrawler().discover({ startUrl: 'https://example.com/', fetchHtml });
+
+    expect(discovery.edges.map(e => `${e.fromPattern} -> ${e.toPattern}`)).toEqual(['/ -> /new']);
+  });
+
+  it('keeps every link text of navigation links to one pattern', async () => {
+    const { fetchHtml } = siteFetcher({
+      'https://example.com/': ['love', 'life', 'humor', 'love']
+        .map(t => `<a href="/tag/${t}">${t}</a>`)
+        .join(''),
+      'https://example.com/tag/love': '<h1>love</h1>',
+      'https://example.com/tag/life': '<h1>life</h1>',
+      'https://example.com/tag/humor': '<h1>humor</h1>',
+    });
+
+    const discovery = await new AlpsCrawler().discover({ startUrl: 'https://example.com/', fetchHtml });
+
+    expect(discovery.edges.map(e => e.linkText)).toEqual(['love', 'life', 'humor']);
+  });
+
+  it('does not confirm a {slug} pattern with the first page under another query', async () => {
+    const page = (body: string) => `<html><body><header class="site"><nav><a href="/">Home</a></nav></header>${body}</body></html>`;
+    const article = page('<main class="article"><h1>会社</h1><div class="body"><p>x</p></div></main>');
+    const { fetchHtml, fetched } = siteFetcher({
+      'https://example.com/': page(`<main class="list">
+        <a href="/about/%E4%BC%9A%E7%A4%BE">会社</a><a href="/about/%E4%BC%9A%E7%A4%BE?ref=nav">会社</a><a href="/about/%E6%B2%BF%E9%9D%A9">沿革</a></main>`),
+      'https://example.com/about/%E4%BC%9A%E7%A4%BE': article,
+      'https://example.com/about/%E4%BC%9A%E7%A4%BE?ref=nav': article,
+      'https://example.com/about/%E6%B2%BF%E9%9D%A9': page('<main class="jobs"><form action="/apply" method="post"><input name="email"></form></main>'),
+    });
+
+    const discovery = await new AlpsCrawler().discover({ startUrl: 'https://example.com/', fetchHtml });
+
+    expect(fetched).toContain('https://example.com/about/%E6%B2%BF%E9%9D%A9');
+    expect(discovery.pages.map(p => p.urlPattern)).toEqual(['/', '/about/{slug}', '/about/%E6%B2%BF%E9%9D%A9']);
+  });
+
+  it('points a form of a page analyzed apart from its {slug} pattern at that page', async () => {
+    const page = (body: string) => `<html><body><header class="site"><nav><a href="/">Home</a></nav></header>${body}</body></html>`;
+    const { fetchHtml } = siteFetcher({
+      'https://example.com/': page(`<main class="list">
+        <a href="/about/%E4%BC%9A%E7%A4%BE">会社</a><a href="/about/%E6%B2%BF%E9%9D%A9">沿革</a></main>`),
+      'https://example.com/about/%E4%BC%9A%E7%A4%BE': page('<main class="article"><h1>会社</h1><div class="body"><p>x</p></div></main>'),
+      'https://example.com/about/%E6%B2%BF%E9%9D%A9': page(
+        '<main class="jobs"><form action="/about/%E6%B2%BF%E9%9D%A9" method="post"><input name="email"></form></main>'
+      ),
+    });
+
+    const result = await new AlpsCrawler().crawl({ startUrl: 'https://example.com/', fetchHtml });
+
+    const unsafe = result.alps.alps.descriptor?.find(d => d.type === 'unsafe');
+    expect(unsafe?.rt).toBe('#AboutE6B2BFE99DA9');
+  });
+
   it('analyzes a redirect response whose target failed when it was fetched directly', async () => {
     const fetchHtml = async (url: string): Promise<string | FetchedPage> => {
       switch (url) {

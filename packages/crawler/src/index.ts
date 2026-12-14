@@ -521,6 +521,10 @@ export class AlpsCrawler {
         return null;
       }
       if (httpsOnly && parsed.protocol === 'http:') {
+        // An explicit port names another service, not the HTTPS site being crawled
+        if (parsed.port !== '') {
+          return null;
+        }
         parsed.protocol = 'https:';
         normalized = parsed.href;
       }
@@ -565,7 +569,9 @@ export class AlpsCrawler {
      * A {slug} is a guess from the URL alone: /about/%E4%BC%9A%E7%A4%BE and /about/%E6%B2%BF%E9%9D%A9
      * may be two pages, not two values of one page.
      */
-    const layoutToConfirm = new Map<string, Set<string>>();
+    const layoutToConfirm = new Map<string, { layout: Set<string>; path: string }>();
+    const pathOf = (pageUrl: string) => new URL(pageUrl).pathname.replace(/\/+$/, '');
+    const isHttp = (pageUrl: string) => URL.canParse(pageUrl) && new URL(pageUrl).protocol === 'http:';
     const needsFetch = (prediction: UrlClassification) =>
       prediction.isNewPattern || layoutToConfirm.has(prediction.pattern.pattern);
 
@@ -631,13 +637,19 @@ export class AlpsCrawler {
       try {
         fetched = await fetchPage(url);
         // A browser follows a redirect to HTTP; fetch the HTTPS URL it points at, as the default fetcher does
-        if (httpsOnly && fetched.url.startsWith('http:')) {
+        if (httpsOnly && isHttp(fetched.url)) {
           const upgraded = toCrawlTarget(fetched.url);
           if (upgraded === null || upgraded === url) {
             throw new Error(`Redirected from HTTPS to HTTP: ${fetched.url}`);
           }
+          if (fetchedPages >= maxPages) {
+            throw new Error(`Page limit reached before fetching ${upgraded}`);
+          }
+          if (delayMs > 0) {
+            await sleep(delayMs);
+          }
           fetched = await fetchPage(upgraded);
-          if (fetched.url.startsWith('http:')) {
+          if (isHttp(fetched.url)) {
             throw new Error(`Redirected from HTTPS to HTTP: ${fetched.url}`);
           }
         }
@@ -680,9 +692,13 @@ export class AlpsCrawler {
       if (known.isNewPattern) {
         pattern = urlClassifier.classify(pageUrl).pattern;
         if (pattern.params.some(param => param.replace(/\d+$/, '') === 'slug')) {
-          layoutToConfirm.set(pattern.pattern, pageLayout(fetched.html));
+          layoutToConfirm.set(pattern.pattern, { layout: pageLayout(fetched.html), path: pathOf(pageUrl) });
         }
-      } else if (isSameLayout(layoutToConfirm.get(known.pattern.pattern)!, pageLayout(fetched.html))) {
+      } else if (pathOf(pageUrl) === layoutToConfirm.get(known.pattern.pattern)!.path) {
+        // The first page again under another query or trailing slash: it cannot confirm the pattern
+        followLinks(skeleton, known.pattern.pattern, depth);
+        continue;
+      } else if (isSameLayout(layoutToConfirm.get(known.pattern.pattern)!.layout, pageLayout(fetched.html))) {
         layoutToConfirm.delete(known.pattern.pattern);
         followLinks(skeleton, urlClassifier.classify(pageUrl).pattern.pattern, depth);
         continue;
@@ -704,8 +720,11 @@ export class AlpsCrawler {
     const edges: SiteEdge[] = [];
     const seenEdgeKeys = new Set<string>();
     for (const link of pageLinks) {
-      const toPattern = urlClassifier.predict(redirects.get(link.href) ?? link.href).pattern.pattern;
-      const edgeKey = `${link.fromPattern}->${toPattern}|${link.type}`;
+      const target = toCrawlTarget(link.href) ?? link.href;
+      const toPattern = urlClassifier.predict(redirects.get(target) ?? target).pattern.pattern;
+      // Navigation edges stay apart per link text; an action edge names its transition after the text
+      const textKey = link.type === 'navigation' ? `|${link.linkText ?? ''}` : '';
+      const edgeKey = `${link.fromPattern}->${toPattern}|${link.type}${textKey}`;
       if (seenEdgeKeys.has(edgeKey)) {
         continue;
       }
@@ -742,7 +761,9 @@ export class AlpsCrawler {
     // Rebuild a classifier seeded with discovered patterns for link compaction
     const classifier = new UrlPatternClassifier({ slugThreshold: options.slugThreshold });
     for (const page of discovery.pages) {
-      classifier.classify(page.url);
+      if (classifier.classify(page.url).pattern.pattern !== page.urlPattern) {
+        classifier.registerPath(page.url);
+      }
     }
 
     const failedUrls: FailedUrl[] = [...discovery.failedUrls];
