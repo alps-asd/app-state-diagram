@@ -573,7 +573,10 @@ export class AlpsCrawler {
      * A {slug} is a guess from the URL alone: /about/%E4%BC%9A%E7%A4%BE and /about/%E6%B2%BF%E9%9D%A9
      * may be two pages, not two values of one page.
      */
-    const layoutToConfirm = new Map<string, { layouts: Set<string>[]; paths: Set<string>; splits: number }>();
+    const layoutToConfirm = new Map<
+      string,
+      { layouts: Array<{ layout: Set<string>; pattern: string }>; paths: Set<string>; splits: number }
+    >();
     const pathOf = (pageUrl: string) =>
       normalizePathname(new URL(pageUrl).pathname).replace(PERCENT_ESCAPE_RE, escape => escape.toUpperCase());
     const isHttp = (pageUrl: string) => URL.canParse(pageUrl) && new URL(pageUrl).protocol === 'http:';
@@ -652,9 +655,9 @@ export class AlpsCrawler {
             // Its pattern is analyzed already: record the response as a redirect to the HTTPS URL
             fetched = { ...fetched, url: upgraded };
           } else if (fetchedPages >= maxPages) {
-            // Left for a resumed crawl
-            visitedUrls.delete(url);
-            frontierQueue.unshift(entry);
+            // The HTTPS URL is left for a resumed crawl
+            redirects.set(url, upgraded);
+            frontierQueue.unshift({ url: upgraded, depth });
             break;
           } else {
             if (delayMs > 0) {
@@ -706,18 +709,24 @@ export class AlpsCrawler {
       if (!pending) {
         pattern = urlClassifier.classify(pageUrl).pattern;
         if (pattern.params.some(param => param.replace(/\d+$/, '') === 'slug')) {
-          layoutToConfirm.set(pattern.pattern, { layouts: [pageLayout(fetched.html)], paths: new Set([pathOf(pageUrl)]), splits: 0 });
+          layoutToConfirm.set(pattern.pattern, {
+            layouts: [{ layout: pageLayout(fetched.html), pattern: pattern.pattern }],
+            paths: new Set([pathOf(pageUrl)]),
+            splits: 0,
+          });
         }
       } else {
         const layout = pageLayout(fetched.html);
         // A layout seen before under this pattern means its pages repeat a template
-        if (pending.layouts.some(seen => isSameLayout(seen, layout))) {
+        const seen = pending.layouts.find(candidate => isSameLayout(candidate.layout, layout));
+        if (seen) {
           layoutToConfirm.delete(known.pattern.pattern);
-          followLinks(skeleton, urlClassifier.classify(pageUrl).pattern.pattern, depth);
+          urlClassifier.classify(pageUrl);
+          followLinks(skeleton, seen.pattern, depth);
           continue;
         }
         pattern = urlClassifier.registerPath(pageUrl).pattern;
-        pending.layouts.push(layout);
+        pending.layouts.push({ layout, pattern: pattern.pattern });
         pending.paths.add(pathOf(pageUrl));
         // Pages whose layouts all differ (per-page widgets, a heading-only variation) would use up maxPages
         if (++pending.splits >= MAX_LAYOUT_SPLITS) {

@@ -461,7 +461,8 @@ describe('AlpsCrawler', () => {
         scopeHost: discovery.scopeHost,
       },
     });
-    expect(fetched.slice(0, 2)).toEqual(['https://example.com/a', 'https://example.com/a/']);
+    expect(fetched[0]).toBe('https://example.com/a/');
+    expect(fetched).not.toContain('https://example.com/a');
     expect(resumed.pages.map(p => p.url)).toContain('https://example.com/a/');
   });
 
@@ -568,19 +569,21 @@ describe('AlpsCrawler', () => {
   it('confirms a {slug} pattern when a page repeats the layout of a page analyzed apart', async () => {
     const values = ['%E4%B8%80', '%E4%BA%8C', '%E4%B8%89', '%E5%9B%9B'];
     const outlier = '<main class="outlier"><table class="t"><tr><td>x</td></tr></table></main>';
-    const post = '<main class="post"><h1>t</h1><div class="body"><p>x</p></div></main>';
+    const post = (n: number) => `<main class="post"><h1>t</h1><div class="body"><a href="/x/${n}">x</a></div></main>`;
     const { fetchHtml, fetched } = siteFetcher({
       'https://example.com/': values.map(v => `<a href="/blog/${v}">${v}</a>`).join(''),
       [`https://example.com/blog/${values[0]}`]: outlier,
-      [`https://example.com/blog/${values[1]}`]: post,
-      [`https://example.com/blog/${values[2]}`]: post,
-      [`https://example.com/blog/${values[3]}`]: post,
+      [`https://example.com/blog/${values[1]}`]: post(1),
+      [`https://example.com/blog/${values[2]}`]: post(2),
+      [`https://example.com/blog/${values[3]}`]: post(3),
     });
 
-    const discovery = await new AlpsCrawler().discover({ startUrl: 'https://example.com/', fetchHtml });
+    const discovery = await new AlpsCrawler().discover({ startUrl: 'https://example.com/', maxDepth: 1, fetchHtml });
 
     expect(discovery.pages.map(p => p.urlPattern)).toEqual(['/', '/blog/{slug}', `/blog/${values[1]}`]);
     expect(fetched).not.toContain(`https://example.com/blog/${values[3]}`);
+    // The third page's links belong to the page whose layout it repeats, not to the outlier
+    expect(discovery.edges.filter(e => e.fromPattern === '/blog/{slug}')).toEqual([]);
   });
 
   it('points a form of a page analyzed apart from its {slug} pattern at that page', async () => {
