@@ -466,6 +466,43 @@ describe('AlpsCrawler', () => {
     expect(resumed.pages.map(p => p.url)).toContain('https://example.com/a/');
   });
 
+  it('leaves the HTTPS retry of a URL that failed before for the resumed crawl', async () => {
+    const pages: Record<string, FetchedPage> = {
+      'https://example.com/': { url: 'https://example.com/', html: '<a href="/a">A</a><a href="/old">Old</a>' },
+      'https://example.com/old': { url: 'http://example.com/a', html: '' },
+    };
+    let failA = true;
+    const fetched: string[] = [];
+    const fetchHtml = async (url: string): Promise<FetchedPage> => {
+      fetched.push(url);
+      if (url === 'https://example.com/a') {
+        if (failA) {
+          throw new Error('HTTP 503');
+        }
+        return { url, html: '<h1>A</h1>' };
+      }
+      const page = pages[url];
+      if (!page) {
+        throw new Error(`HTTP 404: ${url}`);
+      }
+      return page;
+    };
+
+    const crawler = new AlpsCrawler();
+    const discovery = await crawler.discover({ startUrl: 'https://example.com/', maxPages: 2, fetchHtml });
+    expect(discovery.failedUrls.map(f => f.url)).toEqual(['https://example.com/a']);
+
+    failA = false;
+    fetched.length = 0;
+    const resumed = await crawler.discover({
+      startUrl: 'https://example.com/',
+      fetchHtml,
+      resumeState: { visitedUrls: discovery.visitedUrls, frontierQueue: discovery.frontierQueue, scopeHost: discovery.scopeHost },
+    });
+    expect(fetched).toEqual(['https://example.com/a']);
+    expect(resumed.pages.map(p => p.url)).toEqual(['https://example.com/a']);
+  });
+
   it('does not fetch again a page that an HTTP redirect points back to', async () => {
     const { fetchHtml, fetched } = siteFetcher({
       'https://example.com/': '<a href="/b/">B</a><a href="/c">C</a>',
@@ -584,6 +621,8 @@ describe('AlpsCrawler', () => {
     expect(fetched).not.toContain(`https://example.com/blog/${values[3]}`);
     // The third page's links belong to the page whose layout it repeats, not to the outlier
     expect(discovery.edges.filter(e => e.fromPattern === '/blog/{slug}')).toEqual([]);
+    // and so do the links to it
+    expect(discovery.edges.find(e => e.href === `https://example.com/blog/${values[2]}`)?.toPattern).toBe(`/blog/${values[1]}`);
   });
 
   it('points a form of a page analyzed apart from its {slug} pattern at that page', async () => {

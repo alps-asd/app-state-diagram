@@ -501,7 +501,8 @@ export class UrlPatternClassifier {
       // Only encoded values: an ASCII sibling (/bbs/ranking) is classified on its own
       return {
         template: `{${paramName}}`,
-        regexPart: '([^/]*%[0-9A-Fa-f]{2}[^/]*)',
+        // The prefix cannot consume an escape, so the first escape ends it and matching stays linear
+        regexPart: '((?:[^/%]|%(?![0-9A-Fa-f]{2}))*%[0-9A-Fa-f]{2}[^/]*)',
         paramName,
       };
     }

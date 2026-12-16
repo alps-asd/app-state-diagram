@@ -112,14 +112,18 @@ describe('DomSkeletonExtractor', () => {
   });
 
   it('keeps a GET form whose only data is its named submit button', () => {
-    const html = `<form method="get" action="/books"><button name="sort" value="price">Sort by price</button></form>
-      <form method="post" action="/posts"><input name="title"><input type="submit" name="commit" value="Save"></form>`;
+    const html = `<form method="get" action="/books"><button type="" name="sort" value="price">Sort by price</button></form>
+      <form method="post" action="/posts"><input name="title"><input type="submit" name="commit" value="Save"></form>
+      <form method="post" action="/logout"><input type="submit" name="commit" value="Log out"></form>
+      <form method="get" action="/books"><button type="button" name="toggle">Toggle</button></form>`;
 
-    const [sort, post] = new DomSkeletonExtractor().extract(html, 'https://example.com/books').forms;
+    const [sort, post, logout, toggle] = new DomSkeletonExtractor().extract(html, 'https://example.com/books').forms;
 
     expect(sort.inputs).toEqual([{ name: 'sort', type: 'submit', required: false, label: 'Sort by price' }]);
-    // A named submit beside other fields (Rails "commit") is not data of its own
+    // A named submit beside other fields (Rails "commit") is not data of its own, nor is it on a POST form
     expect(post.inputs.map(i => i.name)).toEqual(['title']);
+    expect(logout.inputs).toEqual([]);
+    expect(toggle.inputs).toEqual([]);
   });
 
   it('preserves concrete normalized link URLs, link text, action detection, and ignores comments/scripts', () => {

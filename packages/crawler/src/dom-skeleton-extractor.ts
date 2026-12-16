@@ -135,7 +135,8 @@ const ACTION_HREF_RE = /\/(delete|remove|destroy|logout|signout|sign-out|add|cre
 
 function isSubmitControl(el: HtmlElementNode): boolean {
   const type = el.attrs.type?.toLowerCase();
-  return el.tag === 'button' ? (type ?? 'submit') === 'submit' : el.tag === 'input' && type === 'submit';
+  // A button with a missing, empty or unknown type submits its form
+  return el.tag === 'button' ? type !== 'reset' && type !== 'button' : el.tag === 'input' && type === 'submit';
 }
 
 function isHiddenElement(el: HtmlElementNode): boolean {
@@ -441,8 +442,8 @@ export class DomSkeletonExtractor {
       };
 
       walkFormFields(formEl);
-      // A form whose only data is its named submit button sends name=value (<button name="sort" value="price">)
-      if (inputs.length === 0) {
+      // A GET form whose only data is its named submit button sends name=value (<button name="sort" value="price">)
+      if (inputs.length === 0 && method === 'GET') {
         for (const control of findElements(formEl, el => isSubmitControl(el) && Boolean(el.attrs.name))) {
           if (!seenInputNames.has(control.attrs.name)) {
             seenInputNames.add(control.attrs.name);

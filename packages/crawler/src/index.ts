@@ -577,6 +577,8 @@ export class AlpsCrawler {
       string,
       { layouts: Array<{ layout: Set<string>; pattern: string }>; paths: Set<string>; splits: number }
     >();
+    /** A page whose layout repeats a page analyzed apart from its {slug} pattern: links to it lead there */
+    const patternOfAnalyzedUrl = new Map<string, string>();
     const pathOf = (pageUrl: string) =>
       normalizePathname(new URL(pageUrl).pathname).replace(PERCENT_ESCAPE_RE, escape => escape.toUpperCase());
     const isHttp = (pageUrl: string) => URL.canParse(pageUrl) && new URL(pageUrl).protocol === 'http:';
@@ -655,8 +657,9 @@ export class AlpsCrawler {
             // Its pattern is analyzed already: record the response as a redirect to the HTTPS URL
             fetched = { ...fetched, url: upgraded };
           } else if (fetchedPages >= maxPages) {
-            // The HTTPS URL is left for a resumed crawl
+            // The HTTPS URL is left for a resumed crawl, which skips visited URLs (a failed fetch is one)
             redirects.set(url, upgraded);
+            visitedUrls.delete(upgraded);
             frontierQueue.unshift({ url: upgraded, depth });
             break;
           } else {
@@ -722,6 +725,9 @@ export class AlpsCrawler {
         if (seen) {
           layoutToConfirm.delete(known.pattern.pattern);
           urlClassifier.classify(pageUrl);
+          if (seen.pattern !== known.pattern.pattern) {
+            patternOfAnalyzedUrl.set(pageUrl, seen.pattern);
+          }
           followLinks(skeleton, seen.pattern, depth);
           continue;
         }
@@ -749,7 +755,8 @@ export class AlpsCrawler {
     const seenEdgeKeys = new Set<string>();
     for (const link of pageLinks) {
       const target = toCrawlTarget(link.href) ?? link.href;
-      const toPattern = urlClassifier.predict(redirects.get(target) ?? target).pattern.pattern;
+      const resolved = redirects.get(target) ?? target;
+      const toPattern = patternOfAnalyzedUrl.get(resolved) ?? urlClassifier.predict(resolved).pattern.pattern;
       // Navigation edges stay apart per link text; an action edge names its transition after the text
       const textKey = link.type === 'navigation' ? `|${link.linkText ?? ''}` : '';
       const edgeKey = `${link.fromPattern}->${toPattern}|${link.type}${textKey}`;

@@ -782,8 +782,10 @@ export function buildHeuristicAlps(
 
       const transType = inferFormTransitionType(form);
       // Reloads the page with nothing to send (e.g. a JS-driven "Add to basket" button); another URL of
-      // the same pattern (/products/456 from /products/123) is a link to a different page
-      const reloadsPage = !form.action || form.action.split('#')[0] === page.url.split('#')[0];
+      // the same pattern (/products/456 from /products/123) is a link to a different page, and so is
+      // the page without its query (a GET submission from /search?q=foo leads to /search)
+      const reloadsPage = (!form.action || form.action.split('#')[0] === page.url.split('#')[0])
+        && !new URL(page.url).search;
       if (transType === 'safe' && form.inputs.length === 0 && actionPattern === page.urlPattern && reloadsPage) {
         continue;
       }

@@ -127,6 +127,15 @@ Hope this helps!
         rt: '#Home',
         descriptor: [{ href: '#q' }],
       });
+
+      // On a page with a query, an empty GET form leads to the page without it
+      const results = 'https://example.com/?q=foo';
+      const clear = buildHeuristicAlps(
+        [{ url: results, urlPattern: '/', depth: 0, skeleton: extractor.extract('<form><button>Clear search</button></form>', results) }],
+        [],
+        { startUrl: 'https://example.com/' }
+      );
+      expect(clear.alps.descriptor!.find(d => d.id === 'goHome')).toMatchObject({ type: 'safe', rt: '#Home' });
     });
 
     it('keeps an empty GET form that leads to another page of the same pattern', () => {
