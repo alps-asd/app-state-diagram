@@ -1121,7 +1121,7 @@ export async function handleCrawlAndExtract(
         linkTextsByPattern.set(edge.toPattern, texts);
       }
     }
-    const quote = (texts: Iterable<string>) => [...texts].slice(0, 5).map(t => `"${t}"`).join(", ");
+    const quote = (texts: Iterable<string>) => [...texts].slice(0, 5).map(t => JSON.stringify(t)).join(", ");
     const patternSummary = result.discovery.pages
       .map(p => {
         const linkTexts = linkTextsByPattern.get(p.urlPattern);

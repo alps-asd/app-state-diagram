@@ -181,7 +181,7 @@ Hope this helps!
       });
       const alps = buildHeuristicAlps(
         [
-          page('https://example.com/', '/', '<title>Quotes</title><h1>Quotes</h1><h3>Top tags</h3><a href="/author/ada">(about)</a>'),
+          page('https://example.com/', '/', '<title>Quotes</title><h1>Quotes</h1><h3>Top "tags"</h3><h3>Top "tags"</h3><a href="/author/ada">(about)</a>'),
           page('https://example.com/page/2/', '/page/{id}', '<title>Quotes</title><a href="/author/ada">Ada Lovelace</a>'),
         ],
         [
@@ -194,7 +194,7 @@ Hope this helps!
 
       // "Quotes" is on both pages, so only the h3 tells the home page apart
       expect(byId('Home')).toMatchObject({
-        doc: { value: 'Page state for /. Sample URL: https://example.com/. Headings: "Top tags"' },
+        doc: { value: 'Page state for /. Sample URL: https://example.com/. Headings: "Top \\"tags\\""' },
       });
       expect(byId('Home')).not.toHaveProperty('title');
       expect(byId('goAuthorDetail')).toEqual({

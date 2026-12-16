@@ -498,9 +498,10 @@ export class UrlPatternClassifier {
 
     if (index > 0 && PERCENT_ENCODED_RE.test(segment)) {
       const paramName = uniqueParamName('slug', usedParams);
+      // Only encoded values: an ASCII sibling (/bbs/ranking) is classified on its own
       return {
         template: `{${paramName}}`,
-        regexPart: '([^/]+)',
+        regexPart: '([^/]*%[0-9A-Fa-f]{2}[^/]*)',
         paramName,
       };
     }

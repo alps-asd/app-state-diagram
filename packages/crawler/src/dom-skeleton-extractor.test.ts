@@ -111,6 +111,17 @@ describe('DomSkeletonExtractor', () => {
     expect(form.inputs.map(i => [i.name, i.label])).toEqual([['username', 'Username'], ['password', undefined]]);
   });
 
+  it('keeps a GET form whose only data is its named submit button', () => {
+    const html = `<form method="get" action="/books"><button name="sort" value="price">Sort by price</button></form>
+      <form method="post" action="/posts"><input name="title"><input type="submit" name="commit" value="Save"></form>`;
+
+    const [sort, post] = new DomSkeletonExtractor().extract(html, 'https://example.com/books').forms;
+
+    expect(sort.inputs).toEqual([{ name: 'sort', type: 'submit', required: false, label: 'Sort by price' }]);
+    // A named submit beside other fields (Rails "commit") is not data of its own
+    expect(post.inputs.map(i => i.name)).toEqual(['title']);
+  });
+
   it('preserves concrete normalized link URLs, link text, action detection, and ignores comments/scripts', () => {
     const html = `
       <html><body>

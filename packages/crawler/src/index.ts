@@ -55,6 +55,7 @@ import {
   UrlPattern,
   UrlClassification,
   normalizeCrawlUrl,
+  normalizePathname,
 } from './url-pattern-classifier.js';
 import { DomSkeletonExtractor, DomSkeleton } from './dom-skeleton-extractor.js';
 import { isSameLayout, pageLayout } from './page-layout.js';
@@ -209,6 +210,9 @@ export interface CrawlResult {
 const STATIC_ASSET_EXT_RE = /\.(?:png|jpe?g|gif|svg|webp|ico|bmp|avif|css|m?js|map|pdf|zip|tar|gz|tgz|rar|7z|mp3|mp4|webm|ogg|wav|woff2?|ttf|eot|otf|xml|json|csv|txt)$/i;
 const MAX_HTML_BYTES = 5 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
+/** Pages of one {slug} pattern analyzed apart for their layouts, before the rest count as the pattern */
+const MAX_LAYOUT_SPLITS = 3;
+const PERCENT_ESCAPE_RE = /%[0-9a-f]{2}/gi;
 
 /**
  * Compile an exclude pattern (glob string, anchored regex string, or RegExp) into a stateless RegExp.
@@ -569,11 +573,13 @@ export class AlpsCrawler {
      * A {slug} is a guess from the URL alone: /about/%E4%BC%9A%E7%A4%BE and /about/%E6%B2%BF%E9%9D%A9
      * may be two pages, not two values of one page.
      */
-    const layoutToConfirm = new Map<string, { layout: Set<string>; path: string }>();
-    const pathOf = (pageUrl: string) => new URL(pageUrl).pathname.replace(/\/+$/, '');
+    const layoutToConfirm = new Map<string, { layouts: Set<string>[]; paths: Set<string>; splits: number }>();
+    const pathOf = (pageUrl: string) =>
+      normalizePathname(new URL(pageUrl).pathname).replace(PERCENT_ESCAPE_RE, escape => escape.toUpperCase());
     const isHttp = (pageUrl: string) => URL.canParse(pageUrl) && new URL(pageUrl).protocol === 'http:';
-    const needsFetch = (prediction: UrlClassification) =>
-      prediction.isNewPattern || layoutToConfirm.has(prediction.pattern.pattern);
+    // A page already compared for its {slug} pattern (the same path under another query) is not fetched again
+    const needsFetch = (pageUrl: string, prediction: UrlClassification) =>
+      prediction.isNewPattern || layoutToConfirm.get(prediction.pattern.pattern)?.paths.has(pathOf(pageUrl)) === false;
 
     const followLinks = (skeleton: DomSkeleton, fromPattern: string, depth: number) => {
       for (const link of skeleton.links) {
@@ -614,7 +620,7 @@ export class AlpsCrawler {
 
       // Predict without mutating so a failed fetch never blocks other URLs of the same pattern
       const prediction = urlClassifier.predict(url);
-      if (!needsFetch(prediction)) {
+      if (!needsFetch(url, prediction)) {
         // Count the URL against the already-registered pattern and skip redundant fetch
         urlClassifier.classify(url);
         continue;
@@ -642,15 +648,22 @@ export class AlpsCrawler {
           if (upgraded === null || upgraded === url) {
             throw new Error(`Redirected from HTTPS to HTTP: ${fetched.url}`);
           }
-          if (fetchedPages >= maxPages) {
-            throw new Error(`Page limit reached before fetching ${upgraded}`);
-          }
-          if (delayMs > 0) {
-            await sleep(delayMs);
-          }
-          fetched = await fetchPage(upgraded);
-          if (isHttp(fetched.url)) {
-            throw new Error(`Redirected from HTTPS to HTTP: ${fetched.url}`);
+          if (!needsFetch(upgraded, urlClassifier.predict(upgraded))) {
+            // Its pattern is analyzed already: record the response as a redirect to the HTTPS URL
+            fetched = { ...fetched, url: upgraded };
+          } else if (fetchedPages >= maxPages) {
+            // Left for a resumed crawl
+            visitedUrls.delete(url);
+            frontierQueue.unshift(entry);
+            break;
+          } else {
+            if (delayMs > 0) {
+              await sleep(delayMs);
+            }
+            fetched = await fetchPage(upgraded);
+            if (isHttp(fetched.url)) {
+              throw new Error(`Redirected from HTTPS to HTTP: ${fetched.url}`);
+            }
           }
         }
       } catch (error) {
@@ -672,7 +685,7 @@ export class AlpsCrawler {
           redirects.set(url, redirectTarget);
           visitedUrls.add(redirectTarget);
           // A target that was visited but failed has no pattern yet, so this response is still analyzed
-          if (!needsFetch(urlClassifier.predict(redirectTarget))) {
+          if (!needsFetch(redirectTarget, urlClassifier.predict(redirectTarget))) {
             continue;
           }
           pageUrl = redirectTarget;
@@ -689,21 +702,27 @@ export class AlpsCrawler {
       // Commit the URL pattern only after fetch & extraction succeeded
       let pattern: UrlPattern;
       const known = urlClassifier.predict(pageUrl);
-      if (known.isNewPattern) {
+      const pending = known.isNewPattern ? undefined : layoutToConfirm.get(known.pattern.pattern);
+      if (!pending) {
         pattern = urlClassifier.classify(pageUrl).pattern;
         if (pattern.params.some(param => param.replace(/\d+$/, '') === 'slug')) {
-          layoutToConfirm.set(pattern.pattern, { layout: pageLayout(fetched.html), path: pathOf(pageUrl) });
+          layoutToConfirm.set(pattern.pattern, { layouts: [pageLayout(fetched.html)], paths: new Set([pathOf(pageUrl)]), splits: 0 });
         }
-      } else if (pathOf(pageUrl) === layoutToConfirm.get(known.pattern.pattern)!.path) {
-        // The first page again under another query or trailing slash: it cannot confirm the pattern
-        followLinks(skeleton, known.pattern.pattern, depth);
-        continue;
-      } else if (isSameLayout(layoutToConfirm.get(known.pattern.pattern)!.layout, pageLayout(fetched.html))) {
-        layoutToConfirm.delete(known.pattern.pattern);
-        followLinks(skeleton, urlClassifier.classify(pageUrl).pattern.pattern, depth);
-        continue;
       } else {
+        const layout = pageLayout(fetched.html);
+        // A layout seen before under this pattern means its pages repeat a template
+        if (pending.layouts.some(seen => isSameLayout(seen, layout))) {
+          layoutToConfirm.delete(known.pattern.pattern);
+          followLinks(skeleton, urlClassifier.classify(pageUrl).pattern.pattern, depth);
+          continue;
+        }
         pattern = urlClassifier.registerPath(pageUrl).pattern;
+        pending.layouts.push(layout);
+        pending.paths.add(pathOf(pageUrl));
+        // Pages whose layouts all differ (per-page widgets, a heading-only variation) would use up maxPages
+        if (++pending.splits >= MAX_LAYOUT_SPLITS) {
+          layoutToConfirm.delete(known.pattern.pattern);
+        }
       }
 
       pages.push({

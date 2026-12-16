@@ -578,7 +578,7 @@ const DO_PREFIXED_RE = /^Do[A-Z0-9]/;
 const MAX_EVIDENCE_TEXTS = 5;
 
 function quoteTexts(texts: Iterable<string>): string {
-  return [...texts].slice(0, MAX_EVIDENCE_TEXTS).map(t => `"${t}"`).join(', ');
+  return [...new Set(texts)].slice(0, MAX_EVIDENCE_TEXTS).map(t => JSON.stringify(t)).join(', ');
 }
 
 /** Lets a relative action be parsed for its pathname */
@@ -820,10 +820,10 @@ export function buildHeuristicAlps(
 
       const formEvidence: string[] = [];
       if (form.heading) {
-        formEvidence.push(`Form heading: "${form.heading}"`);
+        formEvidence.push(`Form heading: ${JSON.stringify(form.heading)}`);
       }
       if (form.submitText) {
-        formEvidence.push(`Submit button: "${form.submitText}"`);
+        formEvidence.push(`Submit button: ${JSON.stringify(form.submitText)}`);
       }
 
       const existing = transitionsMap.get(transId);
@@ -854,14 +854,14 @@ export function buildHeuristicAlps(
     const { title, description, headings = [] } = page.skeleton;
     const stateDocParts = [`Page state for ${page.urlPattern}`, `Sample URL: ${page.url}`];
     if (title && isDistinctive(title)) {
-      stateDocParts.push(`Page title: "${title}"`);
+      stateDocParts.push(`Page title: ${JSON.stringify(title)}`);
     }
     const pageHeadings = headings.map(h => h.text).filter(isDistinctive);
     if (pageHeadings.length > 0) {
       stateDocParts.push(`Headings: ${quoteTexts(pageHeadings)}`);
     }
     if (description) {
-      stateDocParts.push(`Description: "${description}"`);
+      stateDocParts.push(`Description: ${JSON.stringify(description)}`);
     }
     statesMap.set(stateId, {
       id: stateId,

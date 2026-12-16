@@ -443,13 +443,40 @@ describe('AlpsCrawler', () => {
       'https://example.com/b': '<h1>B</h1>',
     });
 
-    const discovery = await new AlpsCrawler().discover({ startUrl: 'https://example.com/', maxPages: 2, fetchHtml });
+    const crawler = new AlpsCrawler();
+    const discovery = await crawler.discover({ startUrl: 'https://example.com/', maxPages: 2, fetchHtml });
 
     expect(fetched).toEqual(['https://example.com/', 'https://example.com/a']);
     expect(discovery.stats.fetchedPages).toBe(2);
-    expect(discovery.failedUrls).toEqual([
-      { url: 'https://example.com/a', stage: 'fetch', error: 'Page limit reached before fetching https://example.com/a/' },
-    ]);
+    expect(discovery.failedUrls).toEqual([]);
+
+    // The URL waiting for its HTTPS retry is left for the resumed crawl
+    fetched.length = 0;
+    const resumed = await crawler.discover({
+      startUrl: 'https://example.com/',
+      fetchHtml,
+      resumeState: {
+        visitedUrls: discovery.visitedUrls,
+        frontierQueue: discovery.frontierQueue,
+        scopeHost: discovery.scopeHost,
+      },
+    });
+    expect(fetched.slice(0, 2)).toEqual(['https://example.com/a', 'https://example.com/a/']);
+    expect(resumed.pages.map(p => p.url)).toContain('https://example.com/a/');
+  });
+
+  it('does not fetch again a page that an HTTP redirect points back to', async () => {
+    const { fetchHtml, fetched } = siteFetcher({
+      'https://example.com/': '<a href="/b/">B</a><a href="/c">C</a>',
+      'https://example.com/b/': '<h1>B</h1>',
+      'https://example.com/c': { url: 'http://example.com/b/', html: '' },
+    });
+
+    const discovery = await new AlpsCrawler().discover({ startUrl: 'https://example.com/', fetchHtml });
+
+    expect(fetched).toEqual(['https://example.com/', 'https://example.com/b/', 'https://example.com/c']);
+    expect(discovery.failedUrls).toEqual([]);
+    expect(discovery.edges.map(e => `${e.fromPattern} -> ${e.toPattern}`)).toEqual(['/ -> /b', '/ -> /b']);
   });
 
   it('points an edge at the redirect target of a link written with http', async () => {
@@ -483,7 +510,8 @@ describe('AlpsCrawler', () => {
     const article = page('<main class="article"><h1>会社</h1><div class="body"><p>x</p></div></main>');
     const { fetchHtml, fetched } = siteFetcher({
       'https://example.com/': page(`<main class="list">
-        <a href="/about/%E4%BC%9A%E7%A4%BE">会社</a><a href="/about/%E4%BC%9A%E7%A4%BE?ref=nav">会社</a><a href="/about/%E6%B2%BF%E9%9D%A9">沿革</a></main>`),
+        <a href="/about/%E4%BC%9A%E7%A4%BE">会社</a><a href="/about/%E4%BC%9A%E7%A4%BE?ref=nav">会社</a>
+        <a href="/about/%e4%bc%9a%e7%a4%be/index.html">会社</a><a href="/about/%E6%B2%BF%E9%9D%A9">沿革</a></main>`),
       'https://example.com/about/%E4%BC%9A%E7%A4%BE': article,
       'https://example.com/about/%E4%BC%9A%E7%A4%BE?ref=nav': article,
       'https://example.com/about/%E6%B2%BF%E9%9D%A9': page('<main class="jobs"><form action="/apply" method="post"><input name="email"></form></main>'),
@@ -491,8 +519,68 @@ describe('AlpsCrawler', () => {
 
     const discovery = await new AlpsCrawler().discover({ startUrl: 'https://example.com/', fetchHtml });
 
-    expect(fetched).toContain('https://example.com/about/%E6%B2%BF%E9%9D%A9');
+    expect(fetched).toEqual([
+      'https://example.com/',
+      'https://example.com/about/%E4%BC%9A%E7%A4%BE',
+      'https://example.com/about/%E6%B2%BF%E9%9D%A9',
+    ]);
     expect(discovery.pages.map(p => p.urlPattern)).toEqual(['/', '/about/{slug}', '/about/%E6%B2%BF%E9%9D%A9']);
+  });
+
+  it('confirms a {slug} pattern when classes differ only per item or state', async () => {
+    const page = (post: number, active: number) => `<html><body><nav><ul>${[0, 1, 2]
+      .map(i => `<li class="menu-item menu-item-${i}${i === active ? ' active' : ''}"><a href="/">m</a></li>`)
+      .join('')}</ul></nav><article class="post post-${post}"><h1>t</h1><div class="entry-content"><p>x</p></div></article></body></html>`;
+    const { fetchHtml, fetched } = siteFetcher({
+      'https://example.com/': '<a href="/blog/%E4%B8%80">1</a><a href="/blog/%E4%BA%8C">2</a><a href="/blog/%E4%B8%89">3</a>',
+      'https://example.com/blog/%E4%B8%80': page(12, 0),
+      'https://example.com/blog/%E4%BA%8C': page(34, 1),
+    });
+
+    const discovery = await new AlpsCrawler().discover({ startUrl: 'https://example.com/', fetchHtml });
+
+    expect(discovery.pages.map(p => p.urlPattern)).toEqual(['/', '/blog/{slug}']);
+    expect(fetched).not.toContain('https://example.com/blog/%E4%B8%89');
+  });
+
+  it('stops comparing a {slug} pattern after three pages with layouts of their own', async () => {
+    const values = ['%E4%B8%80', '%E4%BA%8C', '%E4%B8%89', '%E5%9B%9B', '%E4%BA%94', '%E5%85%AD'];
+    const site: Record<string, string> = {
+      'https://example.com/': values.map(v => `<a href="/about/${v}">${v}</a>`).join(''),
+    };
+    values.forEach((v, i) => {
+      site[`https://example.com/about/${v}`] = `<main class="layout-${'abcdef'[i]}"><section class="s${'abcdef'[i]}"><p>x</p></section></main>`;
+    });
+    const { fetchHtml, fetched } = siteFetcher(site);
+
+    const discovery = await new AlpsCrawler().discover({ startUrl: 'https://example.com/', fetchHtml });
+
+    expect(discovery.pages.map(p => p.urlPattern)).toEqual([
+      '/',
+      '/about/{slug}',
+      '/about/%E4%BA%8C',
+      '/about/%E4%B8%89',
+      '/about/%E5%9B%9B',
+    ]);
+    expect(fetched).toHaveLength(5);
+  });
+
+  it('confirms a {slug} pattern when a page repeats the layout of a page analyzed apart', async () => {
+    const values = ['%E4%B8%80', '%E4%BA%8C', '%E4%B8%89', '%E5%9B%9B'];
+    const outlier = '<main class="outlier"><table class="t"><tr><td>x</td></tr></table></main>';
+    const post = '<main class="post"><h1>t</h1><div class="body"><p>x</p></div></main>';
+    const { fetchHtml, fetched } = siteFetcher({
+      'https://example.com/': values.map(v => `<a href="/blog/${v}">${v}</a>`).join(''),
+      [`https://example.com/blog/${values[0]}`]: outlier,
+      [`https://example.com/blog/${values[1]}`]: post,
+      [`https://example.com/blog/${values[2]}`]: post,
+      [`https://example.com/blog/${values[3]}`]: post,
+    });
+
+    const discovery = await new AlpsCrawler().discover({ startUrl: 'https://example.com/', fetchHtml });
+
+    expect(discovery.pages.map(p => p.urlPattern)).toEqual(['/', '/blog/{slug}', `/blog/${values[1]}`]);
+    expect(fetched).not.toContain(`https://example.com/blog/${values[3]}`);
   });
 
   it('points a form of a page analyzed apart from its {slug} pattern at that page', async () => {

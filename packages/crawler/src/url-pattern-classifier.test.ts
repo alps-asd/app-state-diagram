@@ -200,6 +200,16 @@ describe('UrlPatternClassifier', () => {
       expect(classifier.classify('https://example.com/%E4%BC%9A%E7%A4%BE').pattern.pattern).toBe('/%E4%BC%9A%E7%A4%BE');
     });
 
+    it('does not take an ASCII sibling into a percent-encoded {slug}', () => {
+      const classifier = new UrlPatternClassifier();
+      classifier.classify('https://example.com/bbs/%E7%9B%B8%E7%B6%9A');
+      classifier.classify('https://example.com/bbs/%E9%9B%A2%E5%A9%9A');
+
+      const ranking = classifier.predict('https://example.com/bbs/ranking');
+      expect(ranking.isNewPattern).toBe(true);
+      expect(ranking.pattern.pattern).toBe('/bbs/ranking');
+    });
+
     it('keeps /shop/cart and /shop/checkout separate and generalizes .html dynamic segments', () => {
       const classifier = new UrlPatternClassifier();
 
