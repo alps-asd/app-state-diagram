@@ -514,7 +514,6 @@ export class DomSkeletonExtractor {
       const rel = anchor.attrs.rel || undefined;
       const isAction = !isExternal && (
         Boolean(anchor.attrs['data-method']) ||
-        anchor.attrs.role === 'button' ||
         'download' in anchor.attrs ||
         ACTION_HREF_RE.test(linkUrlObj.pathname)
       );

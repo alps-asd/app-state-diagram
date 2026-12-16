@@ -111,6 +111,17 @@ describe('DomSkeletonExtractor', () => {
     expect(form.inputs.map(i => [i.name, i.label])).toEqual([['username', 'Username'], ['password', undefined]]);
   });
 
+  it('treats a link with role="button" as navigation', () => {
+    const html = '<a href="/topics/" role="button">News</a><a href="/items/5/delete" role="button">Delete</a>';
+
+    const links = new DomSkeletonExtractor().extract(html, 'https://example.com/').links;
+
+    expect(links.map(l => [l.url, l.type])).toEqual([
+      ['https://example.com/topics/', 'navigation'],
+      ['https://example.com/items/5/delete', 'action'],
+    ]);
+  });
+
   it('keeps a GET form whose only data is its named submit button', () => {
     const html = `<form method="get" action="/books"><button name="sort" value="price">Sort by price</button></form>
       <form method="post" action="/posts"><input name="title"><input type="submit" name="commit" value="Save"></form>`;
