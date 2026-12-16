@@ -465,6 +465,8 @@ describe('MCP Handler Functions', () => {
           edges: [
             { fromPattern: '/', toPattern: '/products', type: 'navigation', linkText: 'All products' },
             { fromPattern: '/', toPattern: '/products', type: 'navigation', linkText: 'Shop now' },
+            { fromPattern: '/', toPattern: '/help', type: 'navigation', linkText: 'Help' },
+            { fromPattern: '/', toPattern: '/logout', type: 'action', linkText: 'Log out' },
           ],
         },
       });
@@ -502,6 +504,9 @@ describe('MCP Handler Functions', () => {
       );
       expect(result.content[0].text).toContain(
         '- `/products` (forms: 0, links: 0)\n  - Sample URL: https://example.com/products\n  - Linked as: "All products", "Shop now"\n'
+      );
+      expect(result.content[0].text).toContain(
+        '## Linked but Not Crawled (1)\nLeft out of the draft unless an action link or a form leads there (a state tagged `not-crawled`). Add the missing ones that belong to the application with `alps_add_descriptor`.\n- `/help` linked as "Help"\n'
       );
       expect(result.content[0].text).toContain('"goProducts"');
     });

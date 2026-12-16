@@ -1133,6 +1133,25 @@ export async function handleCrawlAndExtract(
       })
       .join("\n");
 
+    const crawledPatterns = new Set(result.discovery.pages.map(p => p.urlPattern));
+    const uncrawledLinkCount = new Map<string, number>();
+    for (const edge of result.discovery.edges) {
+      if (edge.type === "navigation" && !crawledPatterns.has(edge.toPattern)) {
+        uncrawledLinkCount.set(edge.toPattern, (uncrawledLinkCount.get(edge.toPattern) ?? 0) + 1);
+      }
+    }
+    const shownUncrawled = 30;
+    const uncrawledSummary = [...uncrawledLinkCount]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, shownUncrawled)
+      .map(([pattern]) => {
+        const linkTexts = linkTextsByPattern.get(pattern);
+        return `- \`${pattern}\`${linkTexts ? ` linked as ${quote(linkTexts)}` : ""}`;
+      });
+    if (uncrawledLinkCount.size > shownUncrawled) {
+      uncrawledSummary.push(`- … ${uncrawledLinkCount.size - shownUncrawled} more`);
+    }
+
     const output = `✅ Crawled ${url}
 
 ## Summary
@@ -1145,8 +1164,12 @@ export async function handleCrawlAndExtract(
 ## Discovered Page Patterns
 ${patternSummary || "- (none)"}
 
+## Linked but Not Crawled (${uncrawledLinkCount.size})
+Left out of the draft unless an action link or a form leads there (a state tagged \`not-crawled\`). Add the missing ones that belong to the application with \`alps_add_descriptor\`.
+${uncrawledSummary.join("\n") || "- (none)"}
+
 ## Draft ALPS Profile (JSON)
-State and transition ids are placeholders derived from URL patterns (e.g. \`/author/{slug}\` -> \`AuthorDetail\`) and have no title; form fields keep the labels the site shows.
+State and transition ids are placeholders derived from URL patterns (e.g. \`/author/{slug}\` -> \`AuthorDetail\`) and have no title; form fields keep the labels the site shows. Pages that were not crawled are left out, except where an action link leads or a form leads (a GET form, or one whose action page the site links to), tagged \`not-crawled\`.
 The site shows its structure, not the domain vocabulary: name the states, transitions and the data each page shows from the evidence above and in each \`doc\` (page titles and headings that tell pages apart, link texts, submit buttons).
 Save the JSON to a file, rename with \`alps_rename\`, write docs with \`alps_set_doc\`, add semantic descriptors with \`alps_add_descriptor\`, add titles by editing the file, then validate with \`validate_alps\`.
 
