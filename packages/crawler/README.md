@@ -103,14 +103,17 @@ const result = await crawler.crawl({
 The crawler has no browser dependency. To crawl pages behind a login or rendered by JavaScript, pass a `fetchHtml` backed by a browser that is already signed in:
 
 ```typescript
+import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright';
 import { AlpsCrawler } from '@alps-asd/crawler';
 
+// Cookies saved after signing in, e.g. with `npx playwright codegen --save-storage=state.json`
+const state = JSON.parse(readFileSync('state.json', 'utf8'));
+// Secure cookies are never sent over HTTP, even when the site redirects the browser there
+state.cookies = state.cookies.map((cookie) => ({ ...cookie, secure: true }));
+
 const browser = await chromium.launch();
-// storageState: cookies saved after signing in, e.g. with `npx playwright codegen --save-storage=state.json`
-const context = await browser.newContext({ storageState: 'state.json' });
-// Block direct requests to plain HTTP; the crawler asks for the HTTPS URL a redirect pointed at
-await context.route('http://**', route => route.abort());
+const context = await browser.newContext({ storageState: state });
 const page = await context.newPage();
 
 const result = await new AlpsCrawler().crawl({
@@ -128,7 +131,7 @@ await browser.close();
 A custom `fetchHtml` replaces the default fetcher, so its checks (private networks, the 5 MB limit, staying on HTTPS) are up to you. Before crawling as a signed-in user:
 
 - The crawler follows `GET` links and never submits forms. Links that look like actions (`/logout`, `/delete`, `data-method`) are recorded but not fetched; any other `GET` that changes data (e.g. `/cart/add?id=1`) is followed. Add such paths to `excludePatterns`.
-- The route above may not run for a redirect hop from HTTPS to HTTP that the browser follows itself (not verified). Make the session cookie `Secure` so the browser never sends it over HTTP.
+- A browser follows a redirect from HTTPS to HTTP by itself, and `page.route()` / `context.route()` do not see that hop. Marking the cookies `Secure`, as above, is what keeps them off HTTP. The crawler then fetches the HTTPS URL the redirect pointed at.
 - Page text such as titles, headings, link text and form labels ends up in the ALPS document, including the user's name or orders.
 - Use a test account.
 
