@@ -89,11 +89,11 @@ function parseGroups(text: string): Group[] {
       readingAgents = true;
       continue;
     }
-    if (key === 'allow' || key === 'disallow') {
-      readingAgents = false;
-    } else if (key !== 'crawl-delay') {
+    if (key !== 'allow' && key !== 'disallow' && key !== 'crawl-delay') {
       continue;
     }
+    // A group may hold only Crawl-delay; the next user-agent line opens another group
+    readingAgents = false;
     if (!current) {
       continue;
     }

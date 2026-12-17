@@ -818,10 +818,13 @@ export class AlpsCrawler {
         }
         if (redirectTarget !== url) {
           // An unreachable robots.txt disallows everything
-          const allowed = await robotsFor(redirectTarget).then(rules => rules.isAllowed(pathAndQuery(redirectTarget)), () => false);
-          if (!allowed) {
+          const refusal = await robotsFor(redirectTarget).then(
+            rules => (rules.isAllowed(pathAndQuery(redirectTarget)) ? null : `Redirected to a page robots.txt disallows: ${redirectTarget}`),
+            () => `Redirected to ${redirectTarget}, whose robots.txt is unreachable`
+          );
+          if (refusal) {
             visitedUrls.add(redirectTarget);
-            failedUrls.push({ url, stage: 'fetch', error: `Redirected to a page robots.txt disallows: ${redirectTarget}` });
+            failedUrls.push({ url, stage: 'fetch', error: refusal });
             continue;
           }
           redirects.set(url, redirectTarget);

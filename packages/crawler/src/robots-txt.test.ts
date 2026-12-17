@@ -97,12 +97,15 @@ describe('parseRobotsTxt', () => {
     expect(rules.isAllowed('/%7ejoe/index.html')).toBe(false);
   });
 
-  it('reads a version after the product token, and Crawl-delay between user-agent lines', () => {
+  it('reads a version after the product token', () => {
     expect(parseRobotsTxt('User-agent: Claude-User/1.0\nDisallow: /a\n', 'claude-user').isAllowed('/a')).toBe(false);
+  });
 
-    const shared = parseRobotsTxt('User-agent: x\nCrawl-delay: 5\nUser-agent: y\nDisallow: /a\n', 'x');
-    expect(shared.isAllowed('/a')).toBe(false);
-    expect(shared.crawlDelayMs).toBe(5000);
+  it('keeps a group that holds only Crawl-delay apart from the next one', () => {
+    const rules = parseRobotsTxt('User-agent: *\nCrawl-delay: 10\n\nUser-agent: BadBot\nDisallow: /\n', 'alps-asd-crawler');
+
+    expect(rules.isAllowed('/')).toBe(true);
+    expect(rules.crawlDelayMs).toBe(10000);
   });
 
   it('ignores rules before any user-agent line', () => {
