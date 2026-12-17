@@ -140,7 +140,7 @@ await browser.close();
 
 A custom `fetchHtml` replaces the default fetcher, so its checks (private networks, the 5 MB limit, staying on HTTPS) are up to you. Before crawling as a signed-in user:
 
-- The crawler follows `GET` links and never submits forms. Links that look like actions (`/logout`, `/delete`, `data-method`) are recorded but not fetched; any other `GET` that changes data (e.g. `/cart/add?id=1`) is followed. Add such paths to `excludePatterns`.
+- The crawler follows `GET` links and never submits forms. Links that look like actions are recorded as unsafe transitions but not fetched: links with `data-method`, `role="button"` or `download`, and paths with a segment such as `delete`, `remove`, `destroy`, `logout`, `signout`, `sign-out`, `add`, `create`, `cancel`, `approve`, `reject`, `subscribe` or `unsubscribe`. Any other `GET` that changes data (e.g. `/cart/put?id=1`) is followed. Add such paths to `excludePatterns`.
 - A browser follows a redirect from HTTPS to HTTP by itself, and `page.route()` / `context.route()` do not see that hop. Marking the cookies `Secure`, as above, is what keeps them off HTTP. The crawler then fetches the HTTPS URL the redirect pointed at.
 - Page text such as titles, headings, link text and form labels ends up in the ALPS document, including the user's name or orders.
 - Use a test account.
@@ -248,6 +248,8 @@ pnpm --filter @alps-asd/mcp build
 
 ## Limitations
 
+- Page text such as titles, headings, link text and form labels is copied into each `doc`. On public pages it can include what users wrote, e.g. the titles of forum posts. Review the draft before sharing it.
+- A plain link styled with `role="button"`, or one whose path has a word such as `subscribe`, is treated as an action and is not crawled (see [Crawling as a Signed-In User](#crawling-as-a-signed-in-user-playwright)).
 - robots.txt is checked for each URL requested and for the URL a response comes from, not for the redirect hops in between.
 - `delayMs` waits before each call to `fetchHtml`. The default fetcher follows up to 5 redirects inside one call without waiting between those requests, and `excludePatterns` is checked on the requested URL before the request and on the final URL after it (a response from an excluded URL is dropped once it has been requested), not on the redirect targets in between. To pace or exclude redirect targets as well, pass a `fetchHtml` that follows redirects itself and checks each request.
 - Does not execute client-side JavaScript (pass a custom `fetchHtml` backed by a browser for JS-only SPAs or authenticated pages, see [Crawling as a Signed-In User](#crawling-as-a-signed-in-user-playwright)).
