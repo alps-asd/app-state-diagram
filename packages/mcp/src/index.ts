@@ -14,7 +14,7 @@ import {
 import * as fs from "fs";
 import * as path from "path";
 import * as zlib from "zlib";
-import { fileURLToPath, pathToFileURL } from "url";
+import { fileURLToPath } from "url";
 import { exec } from "child_process";
 import { promisify } from "util";
 
@@ -995,9 +995,9 @@ export interface CrawlerModuleLike {
 
 let crawlerModule: Promise<CrawlerModuleLike> | undefined;
 
-/* istanbul ignore next -- dynamic ESM loader for optional private workspace package */
+/* istanbul ignore next -- dynamic ESM loader */
 function loadCrawler(): Promise<CrawlerModuleLike> {
-  // A failed load is retried on the next call, so building the crawler takes effect without a restart
+  // A failed load is retried on the next call, so building the crawler in the monorepo takes effect without a restart
   crawlerModule ??= importCrawler().catch(error => {
     crawlerModule = undefined;
     throw error;
@@ -1005,11 +1005,8 @@ function loadCrawler(): Promise<CrawlerModuleLike> {
   return crawlerModule;
 }
 
-/**
- * Resolves the crawler as a linked dependency or as the sibling workspace build.
- * Nothing relative to cwd is tried: that would run code from the project the server was started in.
- */
-/* istanbul ignore next -- dynamic ESM loader for optional private workspace package */
+/** Loaded lazily, so an unbuilt crawler in the monorepo leaves the other tools working */
+/* istanbul ignore next -- dynamic ESM loader */
 async function importCrawler(): Promise<CrawlerModuleLike> {
   const packageName: string = "@alps-asd/crawler";
   try {
@@ -1018,18 +1015,10 @@ async function importCrawler(): Promise<CrawlerModuleLike> {
     if ((error as NodeJS.ErrnoException).code !== "ERR_MODULE_NOT_FOUND") {
       throw error;
     }
+    throw new Error(
+      "@alps-asd/crawler could not be loaded. In the monorepo, build it (`pnpm --filter @alps-asd/crawler build`) to enable crawl_and_extract_alps."
+    );
   }
-  // The bin symlink resolved; the sibling build is looked up only when this server is the entry script
-  const entryScript = process.argv[1] ? fs.realpathSync(process.argv[1]) : "";
-  if (entryScript.endsWith(path.join("mcp", "dist", "index.js"))) {
-    const workspaceBuild = path.resolve(path.dirname(entryScript), "../../crawler/dist/index.js");
-    if (fs.existsSync(workspaceBuild)) {
-      return await import(pathToFileURL(workspaceBuild).href);
-    }
-  }
-  throw new Error(
-    "@alps-asd/crawler is not installed. Build packages/crawler (`pnpm --filter @alps-asd/crawler build`) in the monorepo to enable crawl_and_extract_alps."
-  );
 }
 
 export async function handleCrawlAndExtract(

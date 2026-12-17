@@ -221,7 +221,7 @@ const prompt = generatePrompt(skeleton, match.pattern.pattern, { classifier });
 
 ## MCP Integration
 
-`@alps-asd/mcp` dynamically loads `@alps-asd/crawler` to power the `crawl_and_extract_alps` tool. It is not a dependency of `@alps-asd/mcp`: the tool is listed only when the server can import the crawler. In the monorepo, build both:
+`@alps-asd/mcp` depends on `@alps-asd/crawler` for its `crawl_and_extract_alps` tool. In the monorepo, build both; the tool is listed once the crawler is built:
 
 ```bash
 pnpm --filter @alps-asd/crawler build
