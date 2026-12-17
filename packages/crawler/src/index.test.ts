@@ -1183,6 +1183,20 @@ describe('robots.txt', () => {
     ]);
   });
 
+  it('checks the URL a response is recorded under after normalizing it', async () => {
+    robots = { status: 200, body: 'User-agent: *\nDisallow: /private/\n' };
+
+    const discovery = await crawl({
+      startUrl: `${origin}/old`,
+      fetchHtml: async () => ({ html: '<h1>secret</h1>', url: `${origin}//private/secret` }),
+    });
+
+    expect(discovery.pages).toEqual([]);
+    expect(discovery.failedUrls.map(f => f.error)).toEqual([
+      `Redirected to a page robots.txt disallows: ${origin}/private/secret`,
+    ]);
+  });
+
   it('drops a response redirected to a page that robots.txt disallows', async () => {
     robots = { status: 200, body: 'User-agent: *\nDisallow: /private/\n' };
 

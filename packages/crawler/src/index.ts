@@ -825,13 +825,15 @@ export class AlpsCrawler {
           failedUrls.push({ url, stage: 'fetch', error: `Redirected outside the crawl scope: ${fetched.url}` });
           continue;
         }
-        // The URL the response came from, before normalizing merges `//private/` into `/private/`.
-        // An unreachable robots.txt disallows everything.
-        const servedFrom = fetched.url;
-        const refusal = await robotsFor(servedFrom).then(
-          rules => (rules.isAllowed(pathAndQuery(servedFrom)) ? null : `Redirected to a page robots.txt disallows: ${servedFrom}`),
-          () => `Redirected to ${servedFrom}, whose robots.txt is unreachable`
-        );
+        // Both the URL the response came from and the URL it is recorded under: normalizing merges
+        // `//private/` into `/private/`. An unreachable robots.txt disallows everything.
+        let refusal: string | null = null;
+        for (const landed of new Set([fetched.url, redirectTarget])) {
+          refusal ??= await robotsFor(landed).then(
+            rules => (rules.isAllowed(pathAndQuery(landed)) ? null : `Redirected to a page robots.txt disallows: ${landed}`),
+            () => `Redirected to ${landed}, whose robots.txt is unreachable`
+          );
+        }
         if (refusal) {
           visitedUrls.add(redirectTarget);
           failedUrls.push({ url, stage: 'fetch', error: refusal });
