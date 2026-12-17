@@ -734,7 +734,12 @@ export function buildHeuristicAlps(
           (edge.linkText && ID_WORD_RE.test(edge.linkText) ? edge.linkText : edge.toPattern.replace(/\{[^}]+\}/g, ''))
           || targetStateId
         );
-        const transId = DO_PREFIXED_RE.test(actionBase) ? `do${actionBase.slice(2)}` : `do${actionBase}`;
+        const baseActionId = DO_PREFIXED_RE.test(actionBase) ? `do${actionBase.slice(2)}` : `do${actionBase}`;
+        // An id is shared only by transitions to the same state (a logout form stays on its page, a logout link does not)
+        let transId = baseActionId;
+        for (let suffix = 2; transitionsMap.has(transId) && transitionsMap.get(transId)?.rt !== `#${targetStateId}`; suffix++) {
+          transId = `${baseActionId}${suffix}`;
+        }
         if (!transitionsMap.has(transId)) {
           transitionsMap.set(transId, {
             id: transId,

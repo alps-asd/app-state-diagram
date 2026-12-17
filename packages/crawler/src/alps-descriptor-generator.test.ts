@@ -383,6 +383,31 @@ Hope this helps!
       expect(postTargetOf('Article')).toBe('#Article');
     });
 
+    it('gives an action link its own transition when a form took the id with another target', () => {
+      const extractor = new DomSkeletonExtractor();
+      const home = extractor.extract(
+        '<html><body><form id="logout" method="post" action="/session/end"><button>Logout</button></form></body></html>',
+        'https://example.com/'
+      );
+      const account = extractor.extract('<html><body><a href="/logout">Logout</a></body></html>', 'https://example.com/account');
+      const alps = buildHeuristicAlps(
+        [
+          { url: 'https://example.com/', urlPattern: '/', depth: 0, skeleton: home },
+          { url: 'https://example.com/account', urlPattern: '/account', depth: 1, skeleton: account },
+        ],
+        [{ fromPattern: '/account', toPattern: '/logout', href: 'https://example.com/logout', linkText: 'Logout', type: 'action' }],
+        { startUrl: 'https://example.com/' }
+      );
+
+      const descriptors = alps.alps.descriptor!;
+      const rtsFrom = (stateId: string) => descriptors
+        .find(d => d.id === stateId)!.descriptor!
+        .map(ref => descriptors.find(d => `#${d.id}` === ref.href)?.rt)
+        .filter(Boolean);
+      expect(rtsFrom('Home')).toEqual(['#Home']);
+      expect(rtsFrom('Account')).toEqual(['#Logout']);
+    });
+
     it('leaves out an uncrawled target that no transition leads to', () => {
       const extractor = new DomSkeletonExtractor();
       const home = extractor.extract(
