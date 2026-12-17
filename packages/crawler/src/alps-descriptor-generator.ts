@@ -643,10 +643,8 @@ export function buildHeuristicAlps(
   for (const page of pages) {
     registerPatternState(page.urlPattern);
   }
-  for (const edge of edges) {
-    registerPatternState(edge.fromPattern);
-    registerPatternState(edge.toPattern);
-  }
+  const crawledPatterns = new Set(pages.map(page => page.urlPattern));
+  const linkedPatterns = new Set(edges.map(edge => edge.toPattern));
 
   const semanticsMap = new Map<string, AlpsDescriptor>();
   const statesMap = new Map<string, AlpsDescriptor>();
@@ -683,7 +681,7 @@ export function buildHeuristicAlps(
   }
 
   const classifier = options.classifier;
-  /** "METHOD actionPattern name" -> transition id, so the same form on several pages is one transition */
+  /** "METHOD actionPattern name target" -> transition id, so the same form on several pages is one transition */
   const formTransitionIds = new Map<string, string>();
   // A title or heading on several pages (site name, sidebar) does not tell pages apart
   const pageCountByText = new Map<string, number>();
@@ -727,7 +725,7 @@ export function buildHeuristicAlps(
     const outgoingEdges = edgesBySource.get(page.urlPattern) ?? [];
     for (const edge of outgoingEdges) {
       if (edge.type === 'action') {
-        const targetStateId = patternToStateId.get(edge.toPattern) ?? stateId;
+        const targetStateId = registerPatternState(edge.toPattern);
         const signal = `${edge.linkText || ''} ${edge.toPattern}`;
         const transType: 'unsafe' | 'idempotent' = IDEMPOTENT_ACTION_RE.test(signal)
           ? 'idempotent'
@@ -736,7 +734,12 @@ export function buildHeuristicAlps(
           (edge.linkText && ID_WORD_RE.test(edge.linkText) ? edge.linkText : edge.toPattern.replace(/\{[^}]+\}/g, ''))
           || targetStateId
         );
-        const transId = DO_PREFIXED_RE.test(actionBase) ? `do${actionBase.slice(2)}` : `do${actionBase}`;
+        const baseActionId = DO_PREFIXED_RE.test(actionBase) ? `do${actionBase.slice(2)}` : `do${actionBase}`;
+        // An id is shared only by transitions to the same state (a logout form stays on its page, a logout link does not)
+        let transId = baseActionId;
+        for (let suffix = 2; transitionsMap.has(transId) && transitionsMap.get(transId)?.rt !== `#${targetStateId}`; suffix++) {
+          transId = `${baseActionId}${suffix}`;
+        }
         if (!transitionsMap.has(transId)) {
           transitionsMap.set(transId, {
             id: transId,
@@ -750,7 +753,8 @@ export function buildHeuristicAlps(
         continue;
       }
 
-      if (edge.toPattern === page.urlPattern) {
+      // A page not crawled has no evidence beyond the link; the client adds it when it belongs to the app
+      if (edge.toPattern === page.urlPattern || !crawledPatterns.has(edge.toPattern)) {
         continue;
       }
       const targetStateId = registerPatternState(edge.toPattern);
@@ -790,13 +794,14 @@ export function buildHeuristicAlps(
         continue;
       }
       // A GET form leads to its action page. Where another method lands is unknown,
-      // so it stays on the current state unless the action is itself a crawled page.
-      const targetStateId = transType === 'safe'
+      // so it stays on the current state unless the site also links to the action page.
+      const targetStateId = transType === 'safe' || crawledPatterns.has(actionPattern) || linkedPatterns.has(actionPattern)
         ? registerPatternState(actionPattern)
-        : patternToStateId.get(actionPattern) ?? stateId;
+        : stateId;
 
       const baseId = deriveFormTransitionId(form, transType, targetStateId);
-      const formKey = `${(form.method || 'GET').toUpperCase()} ${actionPattern} ${baseId}`;
+      // A form whose landing is unknown stays on each page it is on, so the target is part of the key
+      const formKey = `${(form.method || 'GET').toUpperCase()} ${actionPattern} ${baseId} ${targetStateId}`;
       let transId = formTransitionIds.get(formKey);
       if (!transId) {
         transId = baseId;
@@ -873,6 +878,20 @@ export function buildHeuristicAlps(
         ? { descriptor: stateRefIds.map(id => ({ href: `#${id}` })) }
         : {}),
     });
+  }
+
+  // Where action links and forms lead, which the crawler does not fetch. A pattern registered for a
+  // transition whose id was taken by another one is no transition's target and stays out.
+  const rtTargets = new Set([...transitionsMap.values()].map(transition => transition.rt?.slice(1)));
+  for (const [pattern, stateId] of patternToStateId) {
+    if (!crawledPatterns.has(pattern) && rtTargets.has(stateId)) {
+      statesMap.set(stateId, {
+        id: stateId,
+        type: 'semantic',
+        tag: 'not-crawled',
+        doc: { value: `Not crawled: ${pattern}` },
+      });
+    }
   }
 
   for (const [transId, texts] of linkTextsByTransition) {

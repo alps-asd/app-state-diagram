@@ -192,6 +192,7 @@ Hope this helps!
         [
           page('https://example.com/', '/', '<title>Quotes</title><h1>Quotes</h1><h3>Top "tags"</h3><h3>Top "tags"</h3><a href="/author/ada">(about)</a>'),
           page('https://example.com/page/2/', '/page/{id}', '<title>Quotes</title><a href="/author/ada">Ada Lovelace</a>'),
+          page('https://example.com/author/ada', '/author/{slug}', '<title>Quotes</title><h3>Ada Lovelace</h3>'),
         ],
         [
           { fromPattern: '/', toPattern: '/author/{slug}', href: 'https://example.com/author/ada', linkText: '(about)', type: 'navigation' },
@@ -266,6 +267,14 @@ Hope this helps!
       expect(dot).toContain('Home -> Products');
       expect(dot).toContain('Products -> ProductDetail');
       expect(dot).toContain('ProductDetail -> Cart');
+      // A link alone to a page not crawled is left out; the form keeps where it leads
+      expect(dot).not.toContain('Home -> Cart');
+      expect(alps.alps.descriptor!.find(d => d.id === 'Cart')).toEqual({
+        id: 'Cart',
+        type: 'semantic',
+        tag: 'not-crawled',
+        doc: { value: 'Not crawled: /cart' },
+      });
     });
 
     it('reconcileAlpsDocument fixes missing rt targets, missing href refs, array tags, and duplicate IDs', () => {
@@ -344,6 +353,87 @@ Hope this helps!
       const del = alps.alps.descriptor!.find(d => d.id === 'doDeleteItem');
       expect(logout?.type).toBe('idempotent');
       expect(del?.type).toBe('idempotent');
+      expect(logout?.rt).toBe('#Logout');
+      expect(alps.alps.descriptor!.find(d => d.id === 'Logout')?.tag).toBe('not-crawled');
+    });
+
+    it('keeps a form whose landing is unknown on each page it is on', () => {
+      const extractor = new DomSkeletonExtractor();
+      const newsletter = '<form id="newsletter" method="post" action="/subscribe"><input name="email"></form>';
+      const home = extractor.extract(
+        `<html><body><form method="get" action="/subscribe"><input name="topic"></form>${newsletter}</body></html>`,
+        'https://example.com/'
+      );
+      const article = extractor.extract(`<html><body>${newsletter}</body></html>`, 'https://example.com/article');
+      const alps = buildHeuristicAlps(
+        [
+          { url: 'https://example.com/', urlPattern: '/', depth: 0, skeleton: home },
+          { url: 'https://example.com/article', urlPattern: '/article', depth: 1, skeleton: article },
+        ],
+        [],
+        { startUrl: 'https://example.com/' }
+      );
+
+      const descriptors = alps.alps.descriptor!;
+      const postTargetOf = (stateId: string) => descriptors
+        .find(d => d.id === stateId)!.descriptor!
+        .map(ref => descriptors.find(d => `#${d.id}` === ref.href))
+        .find(d => d?.type === 'unsafe')?.rt;
+      expect(postTargetOf('Home')).toBe('#Home');
+      expect(postTargetOf('Article')).toBe('#Article');
+    });
+
+    it('gives an action link its own transition when a form took the id with another target', () => {
+      const extractor = new DomSkeletonExtractor();
+      const home = extractor.extract(
+        '<html><body><form id="logout" method="post" action="/session/end"><button>Logout</button></form></body></html>',
+        'https://example.com/'
+      );
+      const account = extractor.extract('<html><body><a href="/logout">Logout</a></body></html>', 'https://example.com/account');
+      const alps = buildHeuristicAlps(
+        [
+          { url: 'https://example.com/', urlPattern: '/', depth: 0, skeleton: home },
+          { url: 'https://example.com/account', urlPattern: '/account', depth: 1, skeleton: account },
+        ],
+        [{ fromPattern: '/account', toPattern: '/logout', href: 'https://example.com/logout', linkText: 'Logout', type: 'action' }],
+        { startUrl: 'https://example.com/' }
+      );
+
+      const descriptors = alps.alps.descriptor!;
+      const rtsFrom = (stateId: string) => descriptors
+        .find(d => d.id === stateId)!.descriptor!
+        .map(ref => descriptors.find(d => `#${d.id}` === ref.href)?.rt)
+        .filter(Boolean);
+      expect(rtsFrom('Home')).toEqual(['#Home']);
+      expect(rtsFrom('Account')).toEqual(['#Logout']);
+    });
+
+    it('leaves out an uncrawled target that no transition leads to', () => {
+      const extractor = new DomSkeletonExtractor();
+      const home = extractor.extract(
+        '<html><body><a href="/items/5/delete">Delete</a><a href="/posts/7/delete">Delete</a>'
+          + '<form method="post" action="/session/end"><button>Logout</button></form></body></html>',
+        'https://example.com/'
+      );
+      const account = extractor.extract('<html><body><a href="/logout">Logout</a></body></html>', 'https://example.com/account');
+      const alps = buildHeuristicAlps(
+        [
+          { url: 'https://example.com/', urlPattern: '/', depth: 0, skeleton: home },
+          { url: 'https://example.com/account', urlPattern: '/account', depth: 1, skeleton: account },
+        ],
+        [
+          { fromPattern: '/', toPattern: '/items/{id}/delete', href: 'https://example.com/items/5/delete', linkText: 'Delete', type: 'action' },
+          { fromPattern: '/', toPattern: '/posts/{id}/delete', href: 'https://example.com/posts/7/delete', linkText: 'Delete', type: 'action' },
+          { fromPattern: '/account', toPattern: '/logout', href: 'https://example.com/logout', linkText: 'Logout', type: 'action' },
+        ],
+        { startUrl: 'https://example.com/' }
+      );
+
+      const descriptors = alps.alps.descriptor!;
+      const rts = new Set(descriptors.filter(d => d.rt).map(d => d.rt!.slice(1)));
+      const notCrawled = descriptors.filter(d => d.tag === 'not-crawled').map(d => d.id);
+      expect(notCrawled.length).toBeGreaterThan(0);
+      expect(notCrawled.filter(id => !rts.has(id!))).toEqual([]);
     });
   });
 });
