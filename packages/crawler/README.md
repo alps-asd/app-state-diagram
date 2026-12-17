@@ -137,6 +137,18 @@ A custom `fetchHtml` replaces the default fetcher, so its checks (private networ
 - Page text such as titles, headings, link text and form labels ends up in the ALPS document, including the user's name or orders.
 - Use a test account.
 
+### robots.txt
+
+Before the first page, the crawler reads `/robots.txt` of the host it crawls (RFC 9309), with the built-in fetcher and no cookies, also when `fetchHtml` is replaced:
+
+- A disallowed page is not fetched; it is reported in `failedUrls` as `Disallowed by robots.txt`. A disallowed `startUrl` rejects the crawl.
+- `Crawl-delay` is waited between fetches when it is longer than `delayMs`. A wait that would outlast `maxDurationMs` ends the crawl, and the URL stays in `frontierQueue` for a resumed crawl.
+- A missing robots.txt (4xx) allows everything. A 5xx or a network error rejects the crawl, since nothing may be crawled while it is unreachable.
+- The group is the one that names the product token of `userAgent`, else `*`. A site may set rules for AI agents (e.g. `Claude-User`); an agent crawling on a user's behalf can pass `userAgent: 'Claude-User'` to follow them.
+- `userAgent` is what the built-in fetcher sends and what picks the group. A custom `fetchHtml`, such as a browser, sends its own `User-Agent`, while the rules still follow `userAgent`.
+
+Set `respectRobotsTxt: false` only for a site you own or may crawl regardless.
+
 ### Phase 1 Discovery Only & Multi-Session Resume
 
 ```typescript
@@ -195,7 +207,9 @@ const prompt = generatePrompt(skeleton, match.pattern.pattern, { classifier });
 | `maxPatterns` | `number` | `30` | Maximum unique URL patterns to analyze |
 | `excludePatterns` | `Array<string \| RegExp>` | `[]` | Glob strings (e.g. `'/admin/*'`, `'/login'`) or `RegExp` |
 | `fetchHtml` | `(url: string) => Promise<string \| FetchedPage>` | built-in `fetch` | Custom HTML fetcher (e.g. with auth cookies or headless browser). Return `{ html, url }` with the final URL when the fetcher follows redirects, so relative links resolve against the page that was served |
-| `delayMs` | `number` | `0` | Delay in ms between HTTP fetches |
+| `delayMs` | `number` | `0` | Delay in ms between HTTP fetches; a longer `Crawl-delay` in robots.txt wins |
+| `respectRobotsTxt` | `boolean` | `true` | Obey the host's robots.txt, also with a custom `fetchHtml`. See [robots.txt](#robotstxt) |
+| `userAgent` | `string` | `alps-asd-crawler/0.1.0 (+https://github.com/alps-asd/app-state-diagram)` | `User-Agent` of the built-in fetcher; its product token (before `/`) picks the robots.txt group |
 | `timeoutMs` | `number` | `15000` | Timeout in ms for the default fetcher |
 | `maxDurationMs` | `number` | `60000` | Overall crawl time budget in ms |
 | `allowPrivateNetwork` | `boolean` | `false` | Allow localhost / private IP targets in `defaultFetchHtml` (blocked by default for SSRF safety) |
@@ -224,7 +238,7 @@ pnpm --filter @alps-asd/mcp build
 
 ## Limitations
 
-- Does not automatically evaluate `robots.txt`; configure `excludePatterns` and `delayMs` for polite crawling.
+- robots.txt is read for the host that is crawled. The redirects the fetcher follows are not checked against it.
 - Does not execute client-side JavaScript (pass a custom `fetchHtml` backed by a browser for JS-only SPAs or authenticated pages, see [Crawling as a Signed-In User](#crawling-as-a-signed-in-user-playwright)).
 - Only the host of `startUrl` is crawled, or the host it redirects to. Links to other hosts, subdomains included, are recorded as `type: 'external'` and are not crawled; a page that redirects to another host is reported in `failedUrls`.
 - The default fetcher rejects responses over 5 MB. It never leaves HTTPS: a redirect to HTTP on the same host is followed over HTTPS, and any other HTTPS-to-HTTP redirect is rejected.

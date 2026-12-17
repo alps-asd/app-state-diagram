@@ -151,6 +151,15 @@ describe('compileExcludePattern', () => {
 });
 
 describe('AlpsCrawler', () => {
+  // robots.txt is fetched with the built-in fetch even with a custom fetchHtml; these sites have none
+  let robotsFetch: jest.SpiedFunction<typeof fetch>;
+  beforeEach(() => {
+    robotsFetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(null, { status: 404 }));
+  });
+  afterEach(() => {
+    robotsFetch.mockRestore();
+  });
+
   it('fetches concrete URLs (never {id}), respects true BFS maxDepth, excludes glob patterns, and deduplicates product patterns', async () => {
     const { fetchHtml, fetched } = createMockFetch();
     const crawler = new AlpsCrawler();
@@ -1005,5 +1014,112 @@ describe('defaultFetchHtml', () => {
 
     expect(discovery.pages.map(p => p.url)).toEqual([`${origin}/home`, `${origin}/about`]);
     expect(discovery.edges.map(e => `${e.fromPattern} -> ${e.toPattern}`)).toEqual(['/home -> /about']);
+  });
+});
+
+describe('robots.txt', () => {
+  let server: Server;
+  let origin: string;
+  let robots: { status: number; body: string };
+  let requests: Array<{ path: string; userAgent: string; at: number }>;
+
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      requests.push({ path: req.url ?? '', userAgent: req.headers['user-agent'] ?? '', at: Date.now() });
+      if (req.url === '/robots.txt') {
+        res.writeHead(robots.status, { 'Content-Type': 'text/plain' }).end(robots.body);
+        return;
+      }
+      const html = req.url === '/'
+        ? '<a href="/a">A</a><a href="/private/b">B</a><a href="/c">C</a>'
+        : `<h1>${req.url}</h1>`;
+      res.writeHead(200, { 'Content-Type': 'text/html' }).end(html);
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterAll(async () => {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  });
+
+  beforeEach(() => {
+    requests = [];
+  });
+
+  const crawl = (options: Partial<Parameters<AlpsCrawler['discover']>[0]> = {}) =>
+    new AlpsCrawler().discover({ startUrl: `${origin}/`, allowPrivateNetwork: true, ...options });
+  const pagePaths = () => requests.map(r => r.path).filter(path => path !== '/robots.txt');
+
+  it('skips disallowed pages, waits the Crawl-delay and sends its own User-Agent', async () => {
+    robots = { status: 200, body: 'User-agent: *\nDisallow: /private/\nCrawl-delay: 0.05\n' };
+
+    const discovery = await crawl();
+
+    expect(pagePaths()).toEqual(['/', '/a', '/c']);
+    expect(discovery.failedUrls).toEqual([
+      { url: `${origin}/private/b`, stage: 'fetch', error: 'Disallowed by robots.txt' },
+    ]);
+    const pageRequests = requests.filter(r => r.path !== '/robots.txt');
+    for (let i = 1; i < pageRequests.length; i++) {
+      expect(pageRequests[i].at - pageRequests[i - 1].at).toBeGreaterThanOrEqual(45);
+    }
+    expect(new Set(requests.map(r => r.userAgent))).toEqual(
+      new Set(['alps-asd-crawler/0.1.0 (+https://github.com/alps-asd/app-state-diagram)'])
+    );
+  });
+
+  it('obeys the group of the userAgent given', async () => {
+    robots = { status: 200, body: 'User-agent: *\nDisallow: /a\n\nUser-agent: Claude-User\nDisallow: /c\n' };
+
+    await crawl({ userAgent: 'Claude-User' });
+
+    expect(pagePaths()).toEqual(['/', '/a', '/private/b']);
+    expect(requests.every(r => r.userAgent === 'Claude-User')).toBe(true);
+  });
+
+  it('obeys robots.txt with a custom fetchHtml too, fetching robots.txt itself without it', async () => {
+    robots = { status: 200, body: 'User-agent: *\nDisallow: /a\n' };
+    const fetched: string[] = [];
+
+    await crawl({
+      fetchHtml: async url => {
+        fetched.push(new URL(url).pathname);
+        return new URL(url).pathname === '/' ? '<a href="/a">A</a><a href="/c">C</a>' : '<h1>page</h1>';
+      },
+    });
+
+    expect(fetched).toEqual(['/', '/c']);
+    expect(requests.map(r => r.path)).toEqual(['/robots.txt']);
+  });
+
+  it('crawls everything when robots.txt is missing, and stops when it is unreachable', async () => {
+    robots = { status: 404, body: '' };
+    expect((await crawl()).pages).toHaveLength(4);
+
+    robots = { status: 503, body: '' };
+    requests = [];
+    await expect(crawl()).rejects.toThrow(`robots.txt of ${origin} is unreachable: HTTP 503`);
+    expect(pagePaths()).toEqual([]);
+  });
+
+  it('stops instead of waiting a Crawl-delay longer than the time left, keeping the URL for a resumed crawl', async () => {
+    robots = { status: 200, body: 'User-agent: *\nCrawl-delay: 3600\n' };
+    const startedAt = Date.now();
+
+    const discovery = await crawl({ maxDurationMs: 2000 });
+
+    expect(Date.now() - startedAt).toBeLessThan(1500);
+    expect(pagePaths()).toEqual(['/']);
+    expect(discovery.frontierQueue.map(entry => new URL(entry.url).pathname)).toEqual(['/a', '/private/b', '/c']);
+  });
+
+  it('refuses a start URL that robots.txt disallows unless told to ignore robots.txt', async () => {
+    robots = { status: 200, body: 'User-agent: *\nDisallow: /\n' };
+    await expect(crawl()).rejects.toThrow(`robots.txt disallows ${origin}/`);
+
+    requests = [];
+    expect((await crawl({ respectRobotsTxt: false })).pages).toHaveLength(4);
+    expect(requests.map(r => r.path)).not.toContain('/robots.txt');
   });
 });
