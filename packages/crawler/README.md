@@ -65,6 +65,8 @@ Produces a valid, diagram-ready ALPS draft (0 errors in `@alps-asd/app-state-dia
 
 A site shows its structure, not its domain vocabulary, so the draft does not name anything. State and transition ids are placeholders derived from URL patterns (`/author/{slug}` becomes `AuthorDetail`, a link to it `goAuthorDetail`) and have no `title`. Each `doc` holds what the crawler saw, for whoever names them: a sample URL, the page title and h1–h3 headings unless several pages share them (a site name tells pages apart no better than nothing), the link texts and the submit button. Form fields keep the labels the site shows as their `title`. Name the descriptors and add the data each page shows before using the profile.
 
+The draft holds the crawled pages and the links between them. A link to a page that was not crawled (beyond `maxPages` or `maxDepth`, or matching `excludePatterns`) is left out; it stays in `discovery.edges` for a client to add. Two kinds of target stay in the draft even when they were not crawled, as a state tagged `not-crawled`: where an action link leads (action links are not fetched by design), and where a form leads when it is a GET form or the site also links to its action page. Any other form stays on the page it is on, since where it lands is unknown.
+
 ```typescript
 import { AlpsCrawler } from '@alps-asd/crawler';
 
