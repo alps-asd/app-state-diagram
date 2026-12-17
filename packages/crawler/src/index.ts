@@ -609,6 +609,8 @@ export class AlpsCrawler {
     const frontierQueue: FrontierEntry[] = [];
 
     const fetchPage = async (target: string): Promise<FetchedPage> => {
+      // A failed request is still a request: the next one waits as after a success
+      fetchAttempts++;
       const response = await fetchHtml(target);
       fetchedPages++;
       return typeof response === 'string' ? { html: response, url: target } : response;
@@ -675,6 +677,8 @@ export class AlpsCrawler {
     const redirects = new Map<string, string>();
     const failedUrls: FailedUrl[] = [];
     let fetchedPages = 0;
+    let fetchAttempts = 0;
+    const outlastsBudget = (waitMs: number) => Date.now() - crawlStartTime + waitMs >= maxDurationMs;
     /**
      * Layout of the first page of each {slug} pattern, until a second page confirms the pattern.
      * A {slug} is a guess from the URL alone: /about/%E4%BC%9A%E7%A4%BE and /about/%E6%B2%BF%E9%9D%A9
@@ -759,9 +763,8 @@ export class AlpsCrawler {
         continue;
       }
       const waitMs = Math.max(delayMs, robots.crawlDelayMs ?? 0);
-      const outlastsBudget = () => Date.now() - crawlStartTime + waitMs >= maxDurationMs;
-      if (waitMs > 0 && fetchedPages > 0) {
-        if (outlastsBudget()) {
+      if (waitMs > 0 && fetchAttempts > 0) {
+        if (outlastsBudget(waitMs)) {
           // A Crawl-delay longer than the time left: the URL is left for a resumed crawl
           visitedUrls.delete(url);
           frontierQueue.unshift(entry);
@@ -782,18 +785,22 @@ export class AlpsCrawler {
           if (!needsFetch(upgraded, urlClassifier.predict(upgraded))) {
             // Its pattern is analyzed already: record the response as a redirect to the HTTPS URL
             fetched = { ...fetched, url: upgraded };
-          } else if (fetchedPages >= maxPages || (waitMs > 0 && outlastsBudget())) {
-            // The HTTPS URL is left for a resumed crawl, which skips visited URLs (a failed fetch is one)
-            redirects.set(url, upgraded);
-            visitedUrls.delete(upgraded);
-            frontierQueue.unshift({ url: upgraded, depth });
-            break;
           } else {
-            if (!robots.isAllowed(pathAndQuery(upgraded))) {
+            // The HTTPS URL may be on another origin (the default port) with rules of its own
+            const upgradedRobots = await robotsFor(upgraded);
+            const upgradeWaitMs = Math.max(delayMs, upgradedRobots.crawlDelayMs ?? 0);
+            if (fetchedPages >= maxPages || (upgradeWaitMs > 0 && outlastsBudget(upgradeWaitMs))) {
+              // The HTTPS URL is left for a resumed crawl, which skips visited URLs (a failed fetch is one)
+              redirects.set(url, upgraded);
+              visitedUrls.delete(upgraded);
+              frontierQueue.unshift({ url: upgraded, depth });
+              break;
+            }
+            if (!upgradedRobots.isAllowed(pathAndQuery(upgraded))) {
               throw new Error(`Redirected to HTTP, and robots.txt disallows the HTTPS URL: ${upgraded}`);
             }
-            if (waitMs > 0) {
-              await sleep(waitMs);
+            if (upgradeWaitMs > 0) {
+              await sleep(upgradeWaitMs);
             }
             fetched = await fetchPage(upgraded);
             if (isHttp(fetched.url)) {

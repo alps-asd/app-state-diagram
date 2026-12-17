@@ -1118,6 +1118,57 @@ describe('robots.txt', () => {
     expect(discovery.frontierQueue.map(entry => new URL(entry.url).pathname)).toEqual(['/a', '/private/b', '/c']);
   });
 
+  it('waits the Crawl-delay after a failed request too', async () => {
+    robots = { status: 200, body: 'User-agent: *\nCrawl-delay: 0.1\n' };
+    const attempts: Array<{ path: string; at: number }> = [];
+
+    await crawl({
+      resumeState: {
+        visitedUrls: [`${origin}/`],
+        frontierQueue: [{ url: `${origin}/x`, depth: 1 }, { url: `${origin}/a`, depth: 1 }],
+        scopeHost: '127.0.0.1',
+      },
+      fetchHtml: async url => {
+        attempts.push({ path: new URL(url).pathname, at: Date.now() });
+        if (url.endsWith('/x')) {
+          throw new Error('HTTP 500');
+        }
+        return '<h1>page</h1>';
+      },
+    });
+
+    expect(attempts.map(a => a.path)).toEqual(['/x', '/a']);
+    expect(attempts[1].at - attempts[0].at).toBeGreaterThanOrEqual(90);
+  });
+
+  it('checks the HTTPS URL of a redirect to HTTP against the robots.txt of its own origin', async () => {
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input =>
+      String(input) === 'https://example.test/robots.txt'
+        ? new Response('User-agent: *\nDisallow: /secret/\n', { status: 200 })
+        : new Response(null, { status: 404 })
+    );
+    const fetched: string[] = [];
+    try {
+      const discovery = await new AlpsCrawler().discover({
+        startUrl: 'https://example.test:8443/',
+        allowPrivateNetwork: true,
+        fetchHtml: async url => {
+          fetched.push(url);
+          return url.endsWith('/a')
+            ? { html: '<h1>moved</h1>', url: 'http://example.test/secret/x' }
+            : { html: '<a href="/a">A</a>', url };
+        },
+      });
+
+      expect(fetched).toEqual(['https://example.test:8443/', 'https://example.test:8443/a']);
+      expect(discovery.failedUrls.map(f => f.error)).toEqual([
+        'Redirected to HTTP, and robots.txt disallows the HTTPS URL: https://example.test/secret/x',
+      ]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('drops a response redirected to a page that robots.txt disallows', async () => {
     robots = { status: 200, body: 'User-agent: *\nDisallow: /private/\n' };
 
