@@ -432,6 +432,7 @@ describe('MCP Handler Functions', () => {
             descriptor: [
               { id: 'Home', type: 'semantic', descriptor: [{ href: '#goProducts' }] },
               { id: 'Products', type: 'semantic' },
+              { id: 'Search', type: 'semantic', tag: 'not-crawled', doc: { value: 'Not crawled: /search' } },
               { id: 'goProducts', type: 'safe', rt: '#Products' },
             ],
           },
@@ -466,6 +467,7 @@ describe('MCP Handler Functions', () => {
             { fromPattern: '/', toPattern: '/products', type: 'navigation', linkText: 'All products' },
             { fromPattern: '/', toPattern: '/products', type: 'navigation', linkText: 'Shop now' },
             { fromPattern: '/', toPattern: '/help', type: 'navigation', linkText: 'Help' },
+            { fromPattern: '/', toPattern: '/search', type: 'navigation', linkText: 'Advanced search' },
             { fromPattern: '/', toPattern: '/logout', type: 'action', linkText: 'Log out' },
           ],
         },
@@ -506,7 +508,7 @@ describe('MCP Handler Functions', () => {
         '- `/products` (forms: 0, links: 0)\n  - Sample URL: https://example.com/products\n  - Linked as: "All products", "Shop now"\n'
       );
       expect(result.content[0].text).toContain(
-        '## Linked but Not Crawled (1)\nLeft out of the draft unless an action link or a form leads there (a state tagged `not-crawled`). Add the missing ones that belong to the application with `alps_add_descriptor`.\n- `/help` linked as "Help"\n'
+        '## Linked but Not Crawled (1)\nLinked pages that are not in the draft, including those left out by `exclude_patterns`, `max_pages` or `max_depth`. Add the ones that belong to the application with `alps_add_descriptor`.\n- `/help` linked as "Help"\n'
       );
       expect(result.content[0].text).toContain('"goProducts"');
     });

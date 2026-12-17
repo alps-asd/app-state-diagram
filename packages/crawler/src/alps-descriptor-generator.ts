@@ -874,9 +874,11 @@ export function buildHeuristicAlps(
     });
   }
 
-  // Targets of action links and GET forms, which the crawler does not fetch
+  // Where action links and forms lead, which the crawler does not fetch. A pattern registered for a
+  // transition whose id was taken by another one is no transition's target and stays out.
+  const rtTargets = new Set([...transitionsMap.values()].map(transition => transition.rt?.slice(1)));
   for (const [pattern, stateId] of patternToStateId) {
-    if (!crawledPatterns.has(pattern)) {
+    if (!crawledPatterns.has(pattern) && rtTargets.has(stateId)) {
       statesMap.set(stateId, {
         id: stateId,
         type: 'semantic',

@@ -959,7 +959,7 @@ export interface CrawlerModuleLike {
       excludePatterns?: string[];
       fetchHtml?: (url: string) => Promise<string>;
     }): Promise<{
-      alps: unknown;
+      alps: { alps: { descriptor?: Array<{ tag?: string; doc?: string | { value?: string } }> } };
       stats: {
         totalUrls: number;
         fetchedPages: number;
@@ -1134,9 +1134,15 @@ export async function handleCrawlAndExtract(
       .join("\n");
 
     const crawledPatterns = new Set(result.discovery.pages.map(p => p.urlPattern));
+    // Patterns an action link or a form keeps in the draft, as states whose doc reads "Not crawled: <pattern>"
+    const draftedPatterns = new Set(
+      (result.alps.alps.descriptor ?? [])
+        .filter(d => d.tag === "not-crawled")
+        .map(d => (typeof d.doc === "string" ? d.doc : d.doc?.value ?? "").replace(/^Not crawled: /, ""))
+    );
     const uncrawledLinkCount = new Map<string, number>();
     for (const edge of result.discovery.edges) {
-      if (edge.type === "navigation" && !crawledPatterns.has(edge.toPattern)) {
+      if (edge.type === "navigation" && !crawledPatterns.has(edge.toPattern) && !draftedPatterns.has(edge.toPattern)) {
         uncrawledLinkCount.set(edge.toPattern, (uncrawledLinkCount.get(edge.toPattern) ?? 0) + 1);
       }
     }
@@ -1165,7 +1171,7 @@ export async function handleCrawlAndExtract(
 ${patternSummary || "- (none)"}
 
 ## Linked but Not Crawled (${uncrawledLinkCount.size})
-Left out of the draft unless an action link or a form leads there (a state tagged \`not-crawled\`). Add the missing ones that belong to the application with \`alps_add_descriptor\`.
+Linked pages that are not in the draft, including those left out by \`exclude_patterns\`, \`max_pages\` or \`max_depth\`. Add the ones that belong to the application with \`alps_add_descriptor\`.
 ${uncrawledSummary.join("\n") || "- (none)"}
 
 ## Draft ALPS Profile (JSON)

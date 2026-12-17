@@ -356,5 +356,33 @@ Hope this helps!
       expect(logout?.rt).toBe('#Logout');
       expect(alps.alps.descriptor!.find(d => d.id === 'Logout')?.tag).toBe('not-crawled');
     });
+
+    it('leaves out an uncrawled target that no transition leads to', () => {
+      const extractor = new DomSkeletonExtractor();
+      const home = extractor.extract(
+        '<html><body><a href="/items/5/delete">Delete</a><a href="/posts/7/delete">Delete</a>'
+          + '<form method="post" action="/session/end"><button>Logout</button></form></body></html>',
+        'https://example.com/'
+      );
+      const account = extractor.extract('<html><body><a href="/logout">Logout</a></body></html>', 'https://example.com/account');
+      const alps = buildHeuristicAlps(
+        [
+          { url: 'https://example.com/', urlPattern: '/', depth: 0, skeleton: home },
+          { url: 'https://example.com/account', urlPattern: '/account', depth: 1, skeleton: account },
+        ],
+        [
+          { fromPattern: '/', toPattern: '/items/{id}/delete', href: 'https://example.com/items/5/delete', linkText: 'Delete', type: 'action' },
+          { fromPattern: '/', toPattern: '/posts/{id}/delete', href: 'https://example.com/posts/7/delete', linkText: 'Delete', type: 'action' },
+          { fromPattern: '/account', toPattern: '/logout', href: 'https://example.com/logout', linkText: 'Logout', type: 'action' },
+        ],
+        { startUrl: 'https://example.com/' }
+      );
+
+      const descriptors = alps.alps.descriptor!;
+      const rts = new Set(descriptors.filter(d => d.rt).map(d => d.rt!.slice(1)));
+      const notCrawled = descriptors.filter(d => d.tag === 'not-crawled').map(d => d.id);
+      expect(notCrawled.length).toBeGreaterThan(0);
+      expect(notCrawled.filter(id => !rts.has(id!))).toEqual([]);
+    });
   });
 });
