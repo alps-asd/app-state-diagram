@@ -1,4 +1,5 @@
-import { spawnSync } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
+import { once } from 'events';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -185,6 +186,56 @@ describe('asd --tag', () => {
       expect(result.status).toBe(1);
       expect(result.stderr).toContain('No diagram nodes match the selected tags.');
       expect(fs.existsSync(out)).toBe(false);
+    }
+  });
+});
+
+describe('asd --edit', () => {
+  let dir: string;
+  let profile: string;
+
+  beforeAll(() => {
+    if (!fs.existsSync(cli)) throw new Error('dist/asd.js is missing: run pnpm build before this test');
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asd-cli-edit-'));
+    profile = path.join(dir, 'alps.json');
+    fs.writeFileSync(profile, JSON.stringify({ alps: { title: 'Edit', descriptor: [{ id: 'Home' }] } }));
+  });
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const run = (...args: string[]) =>
+    spawnSync(process.execPath, [cli, '--edit', ...args, profile], { encoding: 'utf-8', timeout: 30_000 });
+
+  it.each([['--watch'], ['--echo'], ['--validate'], ['--tag', 'flow'], ['-f', 'svg']])(
+    'rejects %s before it starts',
+    (...flags) => {
+      const result = run(...flags);
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toBe('--edit does not work with --watch, --echo, --validate, --tag or -f other than html\n');
+    }
+  );
+
+  it('rejects --listen without a port', () => {
+    const result = run('--listen', 'localhost');
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe('--listen takes host:port, e.g. 127.0.0.1:8080\n');
+  });
+
+  it('serves the editor copied into dist', async () => {
+    const child = spawn(process.execPath, [cli, '--edit', '-f', 'html', profile]);
+    try {
+      const [firstLine] = (await once(child.stdout, 'data')).map(String);
+      const url = /^Editing .+ at (http:\/\/127\.0\.0\.1:\d+\/\?token=[0-9a-f]{32})$/m.exec(firstLine)![1];
+
+      const page = await fetch(url);
+      const script = await fetch(new URL('/js/scripts.js', url));
+
+      expect(page.status).toBe(200);
+      expect(await page.text()).toContain('window.ALPS_INITIAL_CONTENT');
+      expect(await script.text()).toContain("this.saveButton.id = 'saveButton'");
+    } finally {
+      child.kill();
     }
   });
 });

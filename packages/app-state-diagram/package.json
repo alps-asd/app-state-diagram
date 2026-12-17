@@ -28,7 +28,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node scripts/copy-editor.js",
     "clean": "rm -rf dist",
     "test": "jest",
     "test:coverage": "jest --coverage"

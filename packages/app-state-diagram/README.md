@@ -29,6 +29,7 @@ This writes `profile.html` next to the profile: the state diagram and a table of
 | `asd -f svg --tag flow-a profile.json` | Writes only the part of the diagram tagged `flow-a` (`--tag flow-a,flow-b` for several). Works with `svg`, `dot` and `mermaid` |
 | `asd --validate profile.json` | Lists the errors, warnings and suggestions in the profile, and exits with 1 if there is an error. Writes no file |
 | `asd -w profile.json` | Opens the profile in the online editor in Chrome, and updates it there each time you save the file. Set `CHROME_PATH` to the Chrome executable if it is not at the macOS default path |
+| `asd --edit profile.json` | Serves the online editor with the profile on `127.0.0.1` and prints its URL; Save in the editor writes the profile back. Add `-o profile.html` to regenerate the page on every save, `--listen host:port` to choose the address |
 | `asd merge base.json partial.json` | Moves the descriptors of `partial.json` into `base.json`. See Merge Command below |
 
 Run `asd -h` to see all options.

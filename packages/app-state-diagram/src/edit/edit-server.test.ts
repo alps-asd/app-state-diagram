@@ -1,0 +1,270 @@
+import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { EditServer, startEditServer } from './edit-server';
+
+const editorDir = path.resolve(__dirname, '../../../../docs');
+const sha1 = (text: string): string => crypto.createHash('sha1').update(text).digest('hex');
+const json = async (res: Response): Promise<Record<string, string>> => (await res.json()) as Record<string, string>;
+const profileWithTitle = (title: string): string =>
+  JSON.stringify({ alps: { title, descriptor: [{ id: 'Home' }, { id: 'goHome', type: 'safe', rt: '#Home' }] } }, null, 2);
+
+describe('edit server', () => {
+  let dir: string;
+  let profile: string;
+  let backupDir: string;
+  let server: EditServer;
+  let origin: string;
+  let log: jest.SpyInstance;
+
+  const start = async (output?: string): Promise<void> => {
+    server = await startEditServer({
+      profile,
+      editorDir,
+      host: '127.0.0.1',
+      port: 0,
+      output,
+      html: { enable3d: false },
+      backupDir,
+    });
+    origin = new URL(server.url).origin;
+  };
+
+  const cookieOf = async (): Promise<string> => {
+    const res = await fetch(server.url);
+    return res.headers.get('set-cookie')!.split(';')[0];
+  };
+
+  const put = async (body: string, headers: Record<string, string> = {}): Promise<Response> =>
+    fetch(`${origin}/profile`, {
+      method: 'PUT',
+      headers: {
+        Origin: origin,
+        Cookie: await cookieOf(),
+        'X-Alps-Base': sha1(fs.readFileSync(profile, 'utf-8')),
+        ...headers,
+      },
+      body,
+    });
+
+  const backups = (): string[] => (fs.existsSync(backupDir) ? fs.readdirSync(backupDir) : []);
+  const savedLines = (): unknown[] => log.mock.calls.filter(([line]) => String(line).startsWith('Saved '));
+
+  beforeEach(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asd-edit-'));
+    profile = path.join(dir, 'alps.json');
+    backupDir = path.join(dir, 'backup');
+    fs.writeFileSync(profile, profileWithTitle('Shop'));
+    log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    await start();
+  });
+
+  afterEach(async () => {
+    await server.close();
+    log.mockRestore();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  describe('editor page', () => {
+    it('refuses a request without the token', async () => {
+      expect((await fetch(`${origin}/`)).status).toBe(403);
+      expect((await fetch(`${origin}/?token=wrong`)).status).toBe(403);
+      expect((await fetch(`${origin}/`, { headers: { Cookie: 'asd_edit=wrong' } })).status).toBe(403);
+    });
+
+    it('serves the editor with the profile and its version, and sets the cookie', async () => {
+      // "</script>" must not end the injected script; "$'" must not be read as a replacement pattern.
+      const content = profileWithTitle("Shop </script> $' $&");
+      fs.writeFileSync(profile, content);
+
+      const res = await fetch(server.url);
+      const html = await res.text();
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(res.headers.get('set-cookie')).toBe(
+        `asd_edit=${new URL(server.url).searchParams.get('token')}; HttpOnly; SameSite=Strict; Path=/`
+      );
+      expect(html).toContain(
+        `window.ALPS_INITIAL_CONTENT = ${JSON.stringify(content).replace(/</g, '\\u003c')};`
+      );
+      expect(html).toContain(`window.ALPS_EDIT = { version: "${sha1(content)}" };</script>\n</head>`);
+      expect(html).toContain('<title>ALPS Online Editor</title>');
+    });
+
+    it('lets the cookie in without the token', async () => {
+      const res = await fetch(`${origin}/index.html`, { headers: { Cookie: `other=1; ${await cookieOf()}` } });
+
+      expect(res.status).toBe(200);
+      expect(await res.text()).toContain('window.ALPS_INITIAL_CONTENT');
+    });
+  });
+
+  describe('editor assets', () => {
+    it('serves the files the page loads with their content types', async () => {
+      const script = await fetch(`${origin}/js/scripts.js?v=1`);
+      const schema = await fetch(`${origin}/schemas/alps.json`);
+      const style = await fetch(`${origin}/js/styles.css`, { method: 'HEAD' });
+
+      expect(script.status).toBe(200);
+      expect(script.headers.get('content-type')).toBe('text/javascript; charset=utf-8');
+      expect(await script.text()).toBe(fs.readFileSync(path.join(editorDir, 'js/scripts.js'), 'utf-8'));
+      expect(schema.headers.get('content-type')).toBe('application/json; charset=utf-8');
+      expect(style.status).toBe(200);
+      expect(style.headers.get('content-type')).toBe('text/css; charset=utf-8');
+      expect(await style.text()).toBe('');
+    });
+
+    it('serves nothing outside the editor directory, missing or of another type', async () => {
+      for (const asset of ['/js/..%2f..%2fpackage.json', '/js/missing.js', '/CNAME', '/js', '/%zz']) {
+        expect([asset, (await fetch(`${origin}${asset}`)).status]).toEqual([asset, 404]);
+      }
+    });
+
+    it('allows only reading', async () => {
+      const deleted = await fetch(`${origin}/`, { method: 'DELETE' });
+      const read = await fetch(`${origin}/profile`);
+
+      expect(deleted.status).toBe(405);
+      expect(deleted.headers.get('allow')).toBe('GET, HEAD');
+      expect(read.status).toBe(405);
+      expect(read.headers.get('allow')).toBe('PUT');
+    });
+  });
+
+  describe('PUT /profile', () => {
+    const original = profileWithTitle('Shop');
+
+    it('refuses a save without the cookie or from another origin', async () => {
+      const changed = profileWithTitle('Changed');
+
+      expect((await put(changed, { Cookie: '' })).status).toBe(403);
+      expect((await put(changed, { Origin: 'http://evil.example' })).status).toBe(403);
+      expect(fs.readFileSync(profile, 'utf-8')).toBe(original);
+    });
+
+    it('refuses a save based on an older version of the file', async () => {
+      const res = await put(profileWithTitle('Changed'), { 'X-Alps-Base': sha1('older') });
+
+      expect(res.status).toBe(409);
+      expect((await json(res)).error).toContain('Reload the editor');
+      expect(fs.readFileSync(profile, 'utf-8')).toBe(original);
+    });
+
+    it('refuses a body over 5 MB', async () => {
+      const res = await put('x'.repeat(5 * 1024 * 1024 + 1));
+
+      expect(res.status).toBe(413);
+      expect(fs.readFileSync(profile, 'utf-8')).toBe(original);
+    });
+
+    it.each([
+      ['not JSON', '{"alps": ', /JSON/],
+      ['a broken rt reference', JSON.stringify({ alps: { descriptor: [{ id: 'go', type: 'safe', rt: '#Nowhere' }] } }), /^\[E004\] .+ at alps\.descriptor/m],
+      ['no alps property', '{"profile": {}}', /^\[E008\] Missing alps property$/m],
+    ])('refuses %s', async (_name, body, error) => {
+      const res = await put(body);
+
+      expect(res.status).toBe(422);
+      expect((await json(res)).error).toMatch(error);
+      expect(fs.readFileSync(profile, 'utf-8')).toBe(original);
+      expect(backups()).toEqual([]);
+    });
+
+    it('does not write the same content again', async () => {
+      const res = await put(original);
+
+      expect(res.status).toBe(200);
+      expect(await json(res)).toEqual({ version: sha1(original) });
+      expect(backups()).toEqual([]);
+      expect(savedLines()).toEqual([]);
+    });
+
+    it('writes the profile, keeps the previous one and reports the save', async () => {
+      const changed = profileWithTitle('Changed');
+
+      const res = await put(changed);
+
+      expect(res.status).toBe(200);
+      expect(await json(res)).toEqual({ version: sha1(changed) });
+      expect(fs.readFileSync(profile, 'utf-8')).toBe(changed);
+      expect(fs.readdirSync(dir).sort()).toEqual(['alps.json', 'backup']);
+      expect(backups().map((name) => fs.readFileSync(path.join(backupDir, name), 'utf-8'))).toEqual([original]);
+      expect(savedLines()).toEqual([[`Saved ${profile}`]]);
+    });
+
+    it('keeps a backup for each of two saves in the same second', async () => {
+      const first = profileWithTitle('First');
+      const second = profileWithTitle('Second');
+
+      const { version } = await json(await put(first));
+      expect((await put(second, { 'X-Alps-Base': version })).status).toBe(200);
+
+      const kept = backups().map((name) => fs.readFileSync(path.join(backupDir, name), 'utf-8'));
+      expect(kept.sort()).toEqual([first, original].sort());
+    });
+
+    it('lets only one of two saves from the same version through', async () => {
+      const statuses = await Promise.all([put(profileWithTitle('A')), put(profileWithTitle('B'))]).then((responses) =>
+        responses.map((res) => res.status)
+      );
+
+      expect(statuses.sort()).toEqual([200, 409]);
+    });
+
+    it('saves an XML profile', async () => {
+      const xml = '<alps><title>Xml</title><descriptor id="Home"/><descriptor id="goHome" type="safe" rt="#Home"/></alps>';
+
+      expect((await put(xml)).status).toBe(200);
+      expect(fs.readFileSync(profile, 'utf-8')).toBe(xml);
+    });
+
+    it('regenerates the HTML page after a save', async () => {
+      await server.close();
+      const output = path.join(dir, 'alps.html');
+      await start(output);
+
+      expect((await put(profileWithTitle('Regenerated'))).status).toBe(200);
+      expect(fs.readFileSync(output, 'utf-8')).toContain('Regenerated');
+    });
+
+    it('still reports the save when the HTML page cannot be written', async () => {
+      await server.close();
+      await start(path.join(dir, 'missing', 'alps.html'));
+      const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const changed = profileWithTitle('Changed');
+
+      const res = await put(changed);
+
+      expect(res.status).toBe(200);
+      expect(fs.readFileSync(profile, 'utf-8')).toBe(changed);
+      expect(error).toHaveBeenCalledWith(expect.stringMatching(/^Could not regenerate .+missing.+alps\.html: ENOENT/));
+      expect(savedLines()).toEqual([[`Saved ${profile}`]]);
+      error.mockRestore();
+    });
+  });
+
+  it('answers 500 while the profile is gone, and saves again once it is back', async () => {
+    const cookie = await cookieOf();
+    fs.rmSync(profile);
+
+    const page = await fetch(server.url);
+    const saved = await fetch(`${origin}/profile`, { method: 'PUT', headers: { Origin: origin, Cookie: cookie }, body: '{}' });
+
+    expect(page.status).toBe(500);
+    expect((await json(page)).error).toContain('ENOENT');
+    expect(saved.status).toBe(500);
+
+    fs.writeFileSync(profile, profileWithTitle('Shop'));
+    expect((await put(profileWithTitle('Back'))).status).toBe(200);
+  });
+
+  it('fails to start on a port in use', async () => {
+    const { port } = new URL(server.url);
+
+    await expect(
+      startEditServer({ profile, editorDir, host: '127.0.0.1', port: Number(port), html: { enable3d: false } })
+    ).rejects.toThrow('EADDRINUSE');
+  });
+});
