@@ -49,6 +49,8 @@ const NUMERIC_RE = /^\d+$/;
 const HEX_ID_RE = /^[0-9a-f]{16,}$/i;
 const PREFIXED_ID_RE = /^([a-zA-Z]{1,4}[_-])(\d+)$/;
 const PAGE_EXT_RE = /^(.+)(\.(?:html?|php|aspx))$/i;
+/** Non-ASCII text in a path (/tag/%E6%B3%95%E5%BE%8B, /bbs/%E4%B8%8D%E5%80%AB+%E6%9A%B4%E9%9C%B2) is content: a tag, a keyword, a title */
+const PERCENT_ENCODED_RE = /%[0-9A-Fa-f]{2}/;
 
 /**
  * Parent segments whose immediate child is typically an entity identifier/slug
@@ -86,11 +88,15 @@ interface SegmentToken {
   paramName?: string;
 }
 
+const REPEATED_SLASHES_RE = /\/{2,}/g;
+const DIRECTORY_INDEX_RE = /\/index\.html?$/i;
+
 /**
- * Normalize a pathname by collapsing repeated slashes and removing trailing slashes (except "/").
+ * Normalize a pathname for pattern matching: collapses repeated slashes, drops a trailing
+ * directory index (`/docs/index.html` is `/docs`) and trailing slashes (except "/").
  */
 export function normalizePathname(pathname: string): string {
-  const collapsed = pathname.replace(/\/{2,}/g, '/');
+  const collapsed = pathname.replace(REPEATED_SLASHES_RE, '/').replace(DIRECTORY_INDEX_RE, '/');
   if (collapsed.length > 1 && collapsed.endsWith('/')) {
     return collapsed.slice(0, -1);
   }
@@ -98,12 +104,13 @@ export function normalizePathname(pathname: string): string {
 }
 
 /**
- * Normalize a URL string for deduplication (strips hash, normalizes pathname).
+ * Normalize a URL string for deduplication and fetching (strips hash, collapses repeated slashes).
+ * Trailing slashes are kept so a page is fetched as the site links it, without a redirect.
  */
 export function normalizeCrawlUrl(url: string): string {
   const urlObj = new URL(url);
   urlObj.hash = '';
-  urlObj.pathname = normalizePathname(urlObj.pathname);
+  urlObj.pathname = urlObj.pathname.replace(REPEATED_SLASHES_RE, '/');
   return urlObj.href;
 }
 
@@ -215,6 +222,23 @@ export class UrlPatternClassifier {
   }
 
   /**
+   * Register the URL's path as a pattern of its own. It takes precedence over a
+   * generalized pattern that also matches it (/about/{slug}), as the most specific match.
+   */
+  registerPath(url: string): UrlClassification {
+    const pathname = normalizePathname(new URL(url).pathname);
+    const pattern: UrlPattern = {
+      pattern: pathname,
+      regex: new RegExp(`^${escapeRegex(pathname)}/?$`),
+      params: [],
+      example: url,
+      count: 1,
+    };
+    this.patterns.set(pathname, pattern);
+    return { url, normalizedPathname: pathname, pattern, params: {}, isNewPattern: true };
+  }
+
+  /**
    * Match pathname against registered patterns, preferring more specific patterns
    * (more static segments) before generalized ones.
    */
@@ -235,7 +259,12 @@ export class UrlPatternClassifier {
         const value = match[index + 1];
         params[paramName] = value;
         if (paramName.replace(/\d+$/, '') === 'slug') {
-          if (STATIC_ACTION_KEYWORDS.has(value.toLowerCase())) {
+          // Action routes are leaves (/users/new); only below a collection parent is a keyword with child
+          // segments a value (/tag/plans/page/1), elsewhere (/account/new/details) it is a page of its own
+          const paramIndex = segments.findIndex(segment => segment.includes(`{${paramName}}`));
+          const isLeaf = paramIndex === segments.length - 1;
+          const isCollectionChild = paramIndex > 0 && COLLECTION_PARENTS.has(segments[paramIndex - 1].toLowerCase());
+          if ((isLeaf || !isCollectionChild) && STATIC_ACTION_KEYWORDS.has(value.toLowerCase())) {
             collidesWithStaticKeyword = true;
           } else if (isRootSlug && !this.isRootDynamicSlug(value)) {
             collidesWithStaticKeyword = true;
@@ -460,15 +489,26 @@ export class UrlPatternClassifier {
     }
 
     const lower = segment.toLowerCase();
+    const isCollectionChild = index > 0 && prevSegment !== null && COLLECTION_PARENTS.has(prevSegment.toLowerCase());
 
-    // Known static/action keywords always remain static
-    if (STATIC_ACTION_KEYWORDS.has(lower)) {
+    // Keywords stay static, except a collection child with child segments (/tag/plans/page/1)
+    if (STATIC_ACTION_KEYWORDS.has(lower) && !(isCollectionChild && nextSegment !== null)) {
       return { template: segment, regexPart: escapeRegex(segment) };
+    }
+
+    if (index > 0 && PERCENT_ENCODED_RE.test(segment)) {
+      const paramName = uniqueParamName('slug', usedParams);
+      // Only encoded values: an ASCII sibling (/bbs/ranking) is classified on its own
+      return {
+        template: `{${paramName}}`,
+        // The prefix cannot consume an escape, so the first escape ends it and matching stays linear
+        regexPart: '((?:[^/%]|%(?![0-9A-Fa-f]{2}))*%[0-9A-Fa-f]{2}[^/]*)',
+        paramName,
+      };
     }
 
     // Immediate dynamic slug heuristics (only when clearly dynamic, never plain single-word root routes)
     const isDateSlug = prevParamKind === 'year' || prevParamKind === 'month' || prevParamKind === 'day' || prevParamKind === 'date';
-    const isCollectionChild = index > 0 && prevSegment !== null && COLLECTION_PARENTS.has(prevSegment.toLowerCase());
     const hasMultiHyphen = (segment.match(/-/g) || []).length >= 2;
     const hasMixedAlnumWithSep = /[a-zA-Z]/.test(segment) && /\d/.test(segment) && (index > 0 || /[-_]/.test(segment));
 

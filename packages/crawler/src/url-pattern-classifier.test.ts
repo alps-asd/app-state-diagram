@@ -6,17 +6,29 @@ import {
 
 describe('UrlPatternClassifier', () => {
   describe('normalization helpers', () => {
-    it('normalizes pathnames and removes trailing slashes except root', () => {
+    it('normalizes pathnames and removes trailing slashes and directory indexes except root', () => {
       expect(normalizePathname('/')).toBe('/');
       expect(normalizePathname('/products/')).toBe('/products');
       expect(normalizePathname('/products//123/')).toBe('/products/123');
+      expect(normalizePathname('/index.html')).toBe('/');
+      expect(normalizePathname('/docs/index.htm')).toBe('/docs');
     });
 
-    it('strips URL fragments and normalizes pathname', () => {
+    it('strips URL fragments and keeps the trailing slash the site links with', () => {
       expect(normalizeCrawlUrl('https://example.com/products/123/#details')).toBe(
+        'https://example.com/products/123/'
+      );
+      expect(normalizeCrawlUrl('https://example.com//products//123#details')).toBe(
         'https://example.com/products/123'
       );
       expect(normalizeCrawlUrl('https://example.com/#top')).toBe('https://example.com/');
+    });
+
+    it('classifies a directory index as its directory', () => {
+      const classifier = new UrlPatternClassifier();
+      classifier.classify('https://example.com/');
+
+      expect(classifier.predict('https://example.com/index.html').isNewPattern).toBe(false);
     });
   });
 
@@ -46,6 +58,16 @@ describe('UrlPatternClassifier', () => {
       ]);
     });
 
+    it('keeps an action keyword apart from a {slug} that is not a collection child', () => {
+      const classifier = new UrlPatternClassifier();
+
+      expect(classifier.classify('https://example.com/account/%E3%81%82/details').pattern.pattern).toBe('/account/{slug}/details');
+
+      const newAccount = classifier.classify('https://example.com/account/new/details');
+      expect(newAccount.pattern.pattern).toBe('/account/new/details');
+      expect(newAccount.isNewPattern).toBe(true);
+    });
+
     it('keeps static action keywords distinct even after a collection {slug} is registered', () => {
       const classifier = new UrlPatternClassifier();
 
@@ -65,6 +87,18 @@ describe('UrlPatternClassifier', () => {
       const searchUsers = classifier.classify('https://example.com/users/search');
       expect(searchUsers.pattern.pattern).toBe('/users/search');
       expect(searchUsers.isNewPattern).toBe(true);
+    });
+
+    it.each([
+      ['after', ['https://example.com/tag/love/page/1', 'https://example.com/tag/plans/page/1']],
+      ['before', ['https://example.com/tag/plans/page/1', 'https://example.com/tag/love/page/1']],
+    ])('treats a keyword with child segments as a collection value %s other values', (_, urls) => {
+      const classifier = new UrlPatternClassifier();
+      const [first, second] = urls.map(url => classifier.classify(url));
+
+      expect(first.pattern.pattern).toBe('/tag/{slug}/page/{id}');
+      expect(second.pattern.pattern).toBe('/tag/{slug}/page/{id}');
+      expect(second.isNewPattern).toBe(false);
     });
   });
 
@@ -151,6 +185,29 @@ describe('UrlPatternClassifier', () => {
       const fukuoka = classifier.classify('https://example.com/regions/fukuoka');
       expect(fukuoka.pattern.pattern).toBe('/regions/{slug}');
       expect(fukuoka.isNewPattern).toBe(false);
+    });
+
+    it('generalizes percent-encoded text below the root to {slug}', () => {
+      const classifier = new UrlPatternClassifier();
+
+      const first = classifier.classify('https://example.com/c_3/bbs/%E5%A9%9A%E6%B4%BB+%E6%97%A2%E5%A9%9A%E8%80%85/');
+      expect(first.pattern.pattern).toBe('/c_{c_id}/bbs/{slug}');
+
+      const second = classifier.classify('https://example.com/c_8/bbs/%E6%95%91%E6%80%A5%E8%BB%8A/');
+      expect(second.isNewPattern).toBe(false);
+      expect(second.params).toEqual({ c_id: '8', slug: '%E6%95%91%E6%80%A5%E8%BB%8A' });
+
+      expect(classifier.classify('https://example.com/%E4%BC%9A%E7%A4%BE').pattern.pattern).toBe('/%E4%BC%9A%E7%A4%BE');
+    });
+
+    it('does not take an ASCII sibling into a percent-encoded {slug}', () => {
+      const classifier = new UrlPatternClassifier();
+      classifier.classify('https://example.com/bbs/%E7%9B%B8%E7%B6%9A');
+      classifier.classify('https://example.com/bbs/%E9%9B%A2%E5%A9%9A');
+
+      const ranking = classifier.predict('https://example.com/bbs/ranking');
+      expect(ranking.isNewPattern).toBe(true);
+      expect(ranking.pattern.pattern).toBe('/bbs/ranking');
     });
 
     it('keeps /shop/cart and /shop/checkout separate and generalizes .html dynamic segments', () => {

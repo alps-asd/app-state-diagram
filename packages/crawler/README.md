@@ -39,12 +39,19 @@ Phase 2: crawl()     [Heuristic baseline OR AI-assisted with cross-page knownCon
 | Input URL | Pattern | Notes |
 | --- | --- | --- |
 | `/cart`, `/checkout`, `/orders` | `/cart`, `/checkout`, `/orders` | Static top-level routes are never collapsed into `/{slug}` |
-| `/products/123`, `/products/456/` | `/products/{id}` | Trailing slashes normalized; matches once |
+| `/products/123`, `/products/456/` | `/products/{id}` | Trailing slashes normalized; matches once. Pages are fetched with the URL as linked |
+| `/`, `/index.html`, `/docs/index.html` | `/`, `/`, `/docs` | A directory index is its directory |
+| `/tag/love/page/1`, `/tag/plans/page/1` | `/tag/{slug}/page/{id}` | A keyword under a collection is a value when it has child segments; `/users/new` stays static |
 | `/area/13/13116/` | `/area/{id}/{id2}` | Unique parameter names (no capture overwrite) |
 | `/blog/2024/01/post1` | `/blog/{year}/{month}/{slug}` | Contextual date detection (`/products/2024` stays `/{id}`) |
 | `/tokyo/a_13116/l_1467010/` | `/tokyo/a_{a_id}/l_{l_id}` | Prefixed numeric IDs |
 | `/users/alice`, `/users/bob` | `/users/{slug}` | Collection children; `/users/new` stays static |
 | `/regions/a`, `/b`, `/c`, `/d` | `/regions/{slug}` | Promoted automatically once sibling count reaches `slugThreshold` (default: `4`) |
+| `/tag/%E6%B3%95%E5%BE%8B` (`/tag/法律`) | `/tag/{slug}` | Percent-encoded text below the root; `/%E4%BC%9A%E7%A4%BE` at the root stays static |
+
+A `{slug}` is a guess from the URL alone, so the crawler fetches a second page of each `{slug}` pattern and compares the two pages' layouts (element and class paths down to 8 levels, ignoring classes with digits and state classes such as `active`). The same layout confirms the pattern and no further page of it is fetched. A different layout makes the second page a pattern of its own (`/about/%E6%B2%BF%E9%9D%A9`), and the next page is compared with every layout seen so far. After three such pages the rest count as the `{slug}` pattern.
+
+The comparison is a heuristic: a large optional block (comments on some posts only) can split one template, and a large header and footer shared by every page can hide a different content area.
 
 ### DOM Skeleton Extraction
 
@@ -60,7 +67,9 @@ Phase 2: crawl()     [Heuristic baseline OR AI-assisted with cross-page knownCon
 
 ### Zero-AI Baseline Crawl
 
-Produces a valid, diagram-ready ALPS document (0 errors in `@alps-asd/app-state-diagram` validator, all transitions linked from `state.descriptor`):
+Produces a valid, diagram-ready ALPS draft (0 errors in `@alps-asd/app-state-diagram` validator, all transitions linked from `state.descriptor`).
+
+A site shows its structure, not its domain vocabulary, so the draft does not name anything. State and transition ids are placeholders derived from URL patterns (`/author/{slug}` becomes `AuthorDetail`, a link to it `goAuthorDetail`) and have no `title`. Each `doc` holds what the crawler saw, for whoever names them: a sample URL, the page title and h1–h3 headings unless several pages share them (a site name tells pages apart no better than nothing), the link texts and the submit button. Form fields keep the labels the site shows as their `title`. Name the descriptors and add the data each page shows before using the profile.
 
 ```typescript
 import { AlpsCrawler } from '@alps-asd/crawler';
@@ -96,6 +105,43 @@ const result = await crawler.crawl({
   },
 });
 ```
+
+### Crawling as a Signed-In User (Playwright)
+
+The crawler has no browser dependency. To crawl pages behind a login or rendered by JavaScript, pass a `fetchHtml` backed by a browser that is already signed in:
+
+```typescript
+import { readFileSync } from 'node:fs';
+import { chromium } from 'playwright';
+import { AlpsCrawler } from '@alps-asd/crawler';
+
+// Cookies saved after signing in, e.g. with `npx playwright codegen --save-storage=state.json`
+const state = JSON.parse(readFileSync('state.json', 'utf8'));
+// Secure cookies are never sent over HTTP, even when the site redirects the browser there
+state.cookies = state.cookies.map((cookie) => ({ ...cookie, secure: true }));
+
+const browser = await chromium.launch();
+const context = await browser.newContext({ storageState: state });
+const page = await context.newPage();
+
+const result = await new AlpsCrawler().crawl({
+  startUrl: 'https://example.com/',
+  excludePatterns: ['/logout', '/account/delete'],
+  delayMs: 500,
+  fetchHtml: async (url) => {
+    await page.goto(url, { waitUntil: 'networkidle' });
+    return { html: await page.content(), url: page.url() };
+  },
+});
+await browser.close();
+```
+
+A custom `fetchHtml` replaces the default fetcher, so its checks (private networks, the 5 MB limit, staying on HTTPS) are up to you. Before crawling as a signed-in user:
+
+- The crawler follows `GET` links and never submits forms. Links that look like actions (`/logout`, `/delete`, `data-method`) are recorded but not fetched; any other `GET` that changes data (e.g. `/cart/add?id=1`) is followed. Add such paths to `excludePatterns`.
+- A browser follows a redirect from HTTPS to HTTP by itself, and `page.route()` / `context.route()` do not see that hop. Marking the cookies `Secure`, as above, is what keeps them off HTTP. The crawler then fetches the HTTPS URL the redirect pointed at.
+- Page text such as titles, headings, link text and form labels ends up in the ALPS document, including the user's name or orders.
+- Use a test account.
 
 ### Phase 1 Discovery Only & Multi-Session Resume
 
@@ -151,7 +197,7 @@ const prompt = generatePrompt(skeleton, match.pattern.pattern, { classifier });
 | --- | --- | --- | --- |
 | `startUrl` | `string` | required | Entry URL (`http://` or `https://`) |
 | `maxDepth` | `number` | `3` | Maximum BFS hop depth from `startUrl` |
-| `maxPages` | `number` | `50` | Maximum number of pages to fetch |
+| `maxPages` | `number` | `50` | Maximum number of pages to fetch. One page is fetched per URL pattern, plus up to three more per `{slug}` pattern to confirm it: other links to an analyzed pattern become edges but are not fetched, so a crawl can end below this limit (`stats.fetchedPages`, versus all URLs seen in `stats.totalUrls`) |
 | `maxPatterns` | `number` | `30` | Maximum unique URL patterns to analyze |
 | `excludePatterns` | `Array<string \| RegExp>` | `[]` | Glob strings (e.g. `'/admin/*'`, `'/login'`) or `RegExp` |
 | `fetchHtml` | `(url: string) => Promise<string \| FetchedPage>` | built-in `fetch` | Custom HTML fetcher (e.g. with auth cookies or headless browser). Return `{ html, url }` with the final URL when the fetcher follows redirects, so relative links resolve against the page that was served |
@@ -184,11 +230,12 @@ pnpm --filter @alps-asd/mcp build
 
 ## Limitations
 
-- Does not read or apply `robots.txt`, and sends a fixed `User-Agent` (`@alps-asd/crawler/<version>`). Before crawling, check the site's `robots.txt` and terms of use, then configure `excludePatterns`, `delayMs`, and a `fetchHtml` that sets the `User-Agent` you want to identify as. Sites may give different rules to different user agents.
+- Does not automatically evaluate `robots.txt`; configure `excludePatterns` and `delayMs` for polite crawling.
 - `delayMs` waits before each call to `fetchHtml`. The default fetcher follows up to 5 redirects inside one call without waiting between those requests, and `excludePatterns` is checked on the requested URL and on the final URL, not on the redirect targets in between. To pace or exclude redirect targets as well, pass a `fetchHtml` that follows redirects itself and checks each request.
-- Does not execute client-side JavaScript (pass a custom `fetchHtml` backed by Playwright/Puppeteer for JS-only SPAs or authenticated pages).
+- Does not execute client-side JavaScript (pass a custom `fetchHtml` backed by a browser for JS-only SPAs or authenticated pages, see [Crawling as a Signed-In User](#crawling-as-a-signed-in-user-playwright)).
 - Only the host of `startUrl` is crawled, or the host it redirects to. Links to other hosts, subdomains included, are recorded as `type: 'external'` and are not crawled; a page that redirects to another host is reported in `failedUrls`.
-- The default fetcher rejects responses over 5 MB.
+- The default fetcher rejects responses over 5 MB. It never leaves HTTPS: a redirect to HTTP on the same host is followed over HTTPS, and any other HTTPS-to-HTTP redirect is rejected.
+- A crawl that starts on HTTPS stays on HTTPS: same-host `http://` links are fetched over HTTPS, and when a custom `fetchHtml` ends up on HTTP, the HTTPS version of that URL is fetched instead (by then the HTTP request has been sent, unless the fetcher blocks it as in the Playwright example).
 
 ## Development
 

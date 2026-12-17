@@ -133,6 +133,12 @@ const STRUCTURE_TAGS = new Set([
 const NON_DATA_INPUT_TYPES = new Set(['submit', 'button', 'reset', 'image']);
 const ACTION_HREF_RE = /\/(delete|remove|destroy|logout|signout|sign-out|add|create|cancel|approve|reject|subscribe|unsubscribe)(\/|$|\?)/i;
 
+function isSubmitControl(el: HtmlElementNode): boolean {
+  const type = el.attrs.type?.toLowerCase();
+  // A button with a missing, empty or unknown type submits its form
+  return el.tag === 'button' ? type !== 'reset' && type !== 'button' : el.tag === 'input' && type === 'submit';
+}
+
 function isHiddenElement(el: HtmlElementNode): boolean {
   if ('hidden' in el.attrs) {
     return true;
@@ -324,7 +330,8 @@ export class DomSkeletonExtractor {
       const labelEls = findElements(formEl, el => el.tag === 'label');
       for (const labelEl of labelEls) {
         const labelText = truncateText(getTextContent(labelEl), 80);
-        if (labelEl.attrs.for && labelText) {
+        // The first label names the control, as in HTMLInputElement.labels
+        if (labelEl.attrs.for && labelText && !labelByFor.has(labelEl.attrs.for)) {
           labelByFor.set(labelEl.attrs.for, labelText);
         }
       }
@@ -435,6 +442,20 @@ export class DomSkeletonExtractor {
       };
 
       walkFormFields(formEl);
+      // A GET form whose only data is its named submit button sends name=value (<button name="sort" value="price">)
+      if (inputs.length === 0 && method === 'GET') {
+        for (const control of findElements(formEl, el => isSubmitControl(el) && Boolean(el.attrs.name))) {
+          if (!seenInputNames.has(control.attrs.name)) {
+            seenInputNames.add(control.attrs.name);
+            inputs.push({
+              name: control.attrs.name,
+              type: 'submit',
+              required: false,
+              label: truncateText(getTextContent(control) || control.attrs.value, 80),
+            });
+          }
+        }
+      }
 
       // Keep forms with inputs OR zero-input action forms (e.g. POST /logout, POST /delete)
       if (inputs.length > 0 || submitText || rawAction) {

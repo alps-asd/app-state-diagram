@@ -100,6 +100,32 @@ describe('DomSkeletonExtractor', () => {
     expect(skeleton.structure.children?.some(c => c.tag === 'main')).toBe(true);
   });
 
+  it('names a control by its first label when two labels point at it', () => {
+    const html = `<form method="post" action="/login">
+      <label for="username">Username</label><input type="text" id="username" name="username">
+      <label for="username">Password</label><input type="password" id="password" name="password">
+    </form>`;
+
+    const [form] = new DomSkeletonExtractor().extract(html, 'https://example.com/login').forms;
+
+    expect(form.inputs.map(i => [i.name, i.label])).toEqual([['username', 'Username'], ['password', undefined]]);
+  });
+
+  it('keeps a GET form whose only data is its named submit button', () => {
+    const html = `<form method="get" action="/books"><button type="" name="sort" value="price">Sort by price</button></form>
+      <form method="post" action="/posts"><input name="title"><input type="submit" name="commit" value="Save"></form>
+      <form method="post" action="/logout"><input type="submit" name="commit" value="Log out"></form>
+      <form method="get" action="/books"><button type="button" name="toggle">Toggle</button></form>`;
+
+    const [sort, post, logout, toggle] = new DomSkeletonExtractor().extract(html, 'https://example.com/books').forms;
+
+    expect(sort.inputs).toEqual([{ name: 'sort', type: 'submit', required: false, label: 'Sort by price' }]);
+    // A named submit beside other fields (Rails "commit") is not data of its own, nor is it on a POST form
+    expect(post.inputs.map(i => i.name)).toEqual(['title']);
+    expect(logout.inputs).toEqual([]);
+    expect(toggle.inputs).toEqual([]);
+  });
+
   it('preserves concrete normalized link URLs, link text, action detection, and ignores comments/scripts', () => {
     const html = `
       <html><body>
