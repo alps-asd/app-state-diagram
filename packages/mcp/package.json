@@ -41,7 +41,8 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0",
     "@alps-asd/app-state-diagram": "workspace:*",
-    "fast-xml-parser": "^4.5.0"
+    "fast-xml-parser": "^4.5.0",
+    "@alps-asd/crawler": "workspace:*"
   },
   "devDependencies": {
     "@types/jest": "^30.0.0",

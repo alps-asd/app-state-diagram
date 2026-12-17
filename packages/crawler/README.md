@@ -2,7 +2,13 @@
 
 Website crawler that extracts DOM skeletons, site transition graphs, and valid [ALPS](http://alps.io/) profiles from existing websites with zero runtime dependencies.
 
-> **Workspace package**: `@alps-asd/crawler` is currently a private package inside the `app-state-diagram` monorepo (`"private": true`). Build it from the repository root with `pnpm --filter @alps-asd/crawler build`.
+## Installation
+
+```bash
+npm install @alps-asd/crawler
+```
+
+To work on it inside the `app-state-diagram` monorepo, build it from the repository root with `pnpm --filter @alps-asd/crawler build`.
 
 ## Requirements
 
@@ -233,7 +239,7 @@ const prompt = generatePrompt(skeleton, match.pattern.pattern, { classifier });
 
 ## MCP Integration
 
-`@alps-asd/mcp` dynamically loads `@alps-asd/crawler` when built in the monorepo to power the `crawl_and_extract_alps` tool:
+`@alps-asd/mcp` depends on `@alps-asd/crawler` for its `crawl_and_extract_alps` tool. In the monorepo, build both; the tool is listed once the crawler is built:
 
 ```bash
 pnpm --filter @alps-asd/crawler build
@@ -243,6 +249,7 @@ pnpm --filter @alps-asd/mcp build
 ## Limitations
 
 - robots.txt is checked for each URL requested and for the URL a response comes from, not for the redirect hops in between.
+- `delayMs` waits before each call to `fetchHtml`. The default fetcher follows up to 5 redirects inside one call without waiting between those requests, and `excludePatterns` is checked on the requested URL before the request and on the final URL after it (a response from an excluded URL is dropped once it has been requested), not on the redirect targets in between. To pace or exclude redirect targets as well, pass a `fetchHtml` that follows redirects itself and checks each request.
 - Does not execute client-side JavaScript (pass a custom `fetchHtml` backed by a browser for JS-only SPAs or authenticated pages, see [Crawling as a Signed-In User](#crawling-as-a-signed-in-user-playwright)).
 - Only the host of `startUrl` is crawled, or the host it redirects to. Links to other hosts, subdomains included, are recorded as `type: 'external'` and are not crawled; a page that redirects to another host is reported in `failedUrls`.
 - The default fetcher rejects responses over 5 MB. It never leaves HTTPS: a redirect to HTTP on the same host is followed over HTTPS, and any other HTTPS-to-HTTP redirect is rejected.

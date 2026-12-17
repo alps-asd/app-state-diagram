@@ -67,6 +67,9 @@ importers:
       '@alps-asd/app-state-diagram':
         specifier: workspace:*
         version: link:../app-state-diagram
+      '@alps-asd/crawler':
+        specifier: workspace:*
+        version: link:../crawler
       '@modelcontextprotocol/sdk':
         specifier: ^1.0.0
         version: 1.24.3(zod@4.1.13)
