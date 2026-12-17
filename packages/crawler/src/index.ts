@@ -763,14 +763,16 @@ export class AlpsCrawler {
         continue;
       }
       const waitMs = Math.max(delayMs, robots.crawlDelayMs ?? 0);
-      if (waitMs > 0 && fetchAttempts > 0) {
+      if (fetchAttempts > 0) {
         if (outlastsBudget(waitMs)) {
-          // A Crawl-delay longer than the time left: the URL is left for a resumed crawl
+          // The delay, or the robots.txt fetch before it, used the time left: the URL is left for a resumed crawl
           visitedUrls.delete(url);
           frontierQueue.unshift(entry);
           break;
         }
-        await sleep(waitMs);
+        if (waitMs > 0) {
+          await sleep(waitMs);
+        }
       }
 
       let fetched: FetchedPage;
@@ -789,7 +791,7 @@ export class AlpsCrawler {
             // The HTTPS URL may be on another origin (the default port) with rules of its own
             const upgradedRobots = await robotsFor(upgraded);
             const upgradeWaitMs = Math.max(delayMs, upgradedRobots.crawlDelayMs ?? 0);
-            if (fetchedPages >= maxPages || (upgradeWaitMs > 0 && outlastsBudget(upgradeWaitMs))) {
+            if (fetchedPages >= maxPages || outlastsBudget(upgradeWaitMs)) {
               // The HTTPS URL is left for a resumed crawl, which skips visited URLs (a failed fetch is one)
               redirects.set(url, upgraded);
               visitedUrls.delete(upgraded);
@@ -823,17 +825,19 @@ export class AlpsCrawler {
           failedUrls.push({ url, stage: 'fetch', error: `Redirected outside the crawl scope: ${fetched.url}` });
           continue;
         }
+        // The URL the response came from, before normalizing merges `//private/` into `/private/`.
+        // An unreachable robots.txt disallows everything.
+        const servedFrom = fetched.url;
+        const refusal = await robotsFor(servedFrom).then(
+          rules => (rules.isAllowed(pathAndQuery(servedFrom)) ? null : `Redirected to a page robots.txt disallows: ${servedFrom}`),
+          () => `Redirected to ${servedFrom}, whose robots.txt is unreachable`
+        );
+        if (refusal) {
+          visitedUrls.add(redirectTarget);
+          failedUrls.push({ url, stage: 'fetch', error: refusal });
+          continue;
+        }
         if (redirectTarget !== url) {
-          // An unreachable robots.txt disallows everything
-          const refusal = await robotsFor(redirectTarget).then(
-            rules => (rules.isAllowed(pathAndQuery(redirectTarget)) ? null : `Redirected to a page robots.txt disallows: ${redirectTarget}`),
-            () => `Redirected to ${redirectTarget}, whose robots.txt is unreachable`
-          );
-          if (refusal) {
-            visitedUrls.add(redirectTarget);
-            failedUrls.push({ url, stage: 'fetch', error: refusal });
-            continue;
-          }
           redirects.set(url, redirectTarget);
           visitedUrls.add(redirectTarget);
           // A target that was visited but failed has no pattern yet, so this response is still analyzed

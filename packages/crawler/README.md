@@ -143,7 +143,7 @@ Before the first page, the crawler reads `/robots.txt` of the host it crawls (RF
 
 - A disallowed page is not fetched; it is reported in `failedUrls` as `Disallowed by robots.txt`. A disallowed `startUrl` rejects the crawl.
 - `Crawl-delay` is waited between fetches when it is longer than `delayMs`. A wait that would outlast `maxDurationMs` ends the crawl, and the URL stays in `frontierQueue` for a resumed crawl.
-- A missing robots.txt (4xx) allows everything. A 5xx or a network error rejects the crawl, since nothing may be crawled while it is unreachable. A failed page, by contrast, only goes to `failedUrls`.
+- A missing robots.txt (4xx) allows everything. A 5xx or a network error means nothing may be crawled there: for the host of `startUrl` it rejects the crawl, and for a host reached later (through a redirect) its URLs are reported in `failedUrls`.
 - A crawl of a private host (a dev server, an intranet) needs `allowPrivateNetwork: true` for robots.txt, even with a `fetchHtml` that reaches the host itself. Where the built-in fetcher cannot reach the site at all, set `respectRobotsTxt: false`.
 - A response redirected to a disallowed page is dropped and reported in `failedUrls`; the request has been sent by then.
 - The group is the one that names the product token of `userAgent`, else `*`. A site may set rules for AI agents (e.g. `Claude-User`); an agent crawling on a user's behalf can pass `userAgent: 'Claude-User'` to follow them.
