@@ -1,6 +1,6 @@
 ---
 name: release
-description: Release npm packages and create git tags. Handles @alps-asd/app-state-diagram, @alps-asd/mcp, and Homebrew formula updates.
+description: Release npm packages and create git tags. Handles @alps-asd/app-state-diagram, @alps-asd/crawler, @alps-asd/mcp, and Homebrew formula updates.
 ---
 
 # Release Skill
@@ -13,7 +13,7 @@ Release npm packages for app-state-diagram monorepo.
 |---------|----------|-------------|
 | packages/app-state-diagram | @alps-asd/app-state-diagram | Core library and CLI |
 | packages/mcp | @alps-asd/mcp | MCP Server for AI integration |
-| packages/crawler | (private) | Not published |
+| packages/crawler | @alps-asd/crawler | Website crawler; a dependency of `@alps-asd/mcp`, versioned on its own (0.x) |
 
 ## Release Process
 
@@ -28,18 +28,21 @@ package.json
 # Packages
 packages/app-state-diagram/package.json
 packages/mcp/package.json
+# When the crawler changed since its last release
+packages/crawler/package.json
 ```
 
 For alpha releases, use format: `2.0.0-alpha.1`
 
 ### 2. Update Workspace Dependencies
 
-In `packages/mcp/package.json`, use workspace reference:
+In `packages/mcp/package.json`, use workspace references; `pnpm publish` replaces them with the versions being released:
 
 ```json
 {
   "dependencies": {
-    "@alps-asd/app-state-diagram": "workspace:*"
+    "@alps-asd/app-state-diagram": "workspace:*",
+    "@alps-asd/crawler": "workspace:*"
   }
 }
 ```
@@ -65,14 +68,20 @@ git push upstream v2.0.0-alpha.1
 
 ### 6. Publish to npm
 
-Publish in dependency order:
+Publish in dependency order. `@alps-asd/mcp` cannot be installed until the versions of the core package and the crawler it names are on npm:
 
 ```bash
-# Core package first
+# Core package and crawler first
 cd packages/app-state-diagram
 pnpm publish --access public --no-git-checks --tag alpha
+cd ../crawler
+pnpm publish --access public --no-git-checks --tag alpha   # skip when its version is already on npm
 
-# Then dependent packages
+# Check both are on npm before publishing MCP
+npm view @alps-asd/app-state-diagram@2.0.0-alpha.1 version
+npm view @alps-asd/crawler@0.1.0 version
+
+# Then MCP
 cd ../mcp
 pnpm publish --access public --no-git-checks --tag alpha
 ```
@@ -87,7 +96,11 @@ pnpm publish --access public --no-git-checks
 
 ```bash
 npm view @alps-asd/app-state-diagram@2.0.0-alpha.1 version
+npm view @alps-asd/crawler@0.1.0 version
 npm view @alps-asd/mcp@2.0.0-alpha.1 version
+
+# A fresh install resolves every dependency from npm
+cd "$(mktemp -d)" && npm install @alps-asd/mcp@2.0.0-alpha.1
 ```
 
 ## Homebrew Formula
@@ -146,7 +159,9 @@ git push upstream v2-node
 - [ ] Version updated in all package.json files
 - [ ] Git tag created and pushed
 - [ ] @alps-asd/app-state-diagram published to npm
+- [ ] @alps-asd/crawler published to npm (when its version changed), before MCP
 - [ ] @alps-asd/mcp published to npm
+- [ ] A fresh `npm install @alps-asd/mcp@<version>` succeeds
 - [ ] Homebrew formula updated (if applicable)
 - [ ] Verify npm packages: `npm view @alps-asd/app-state-diagram`
 
