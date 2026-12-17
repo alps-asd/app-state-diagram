@@ -357,6 +357,32 @@ Hope this helps!
       expect(alps.alps.descriptor!.find(d => d.id === 'Logout')?.tag).toBe('not-crawled');
     });
 
+    it('keeps a form whose landing is unknown on each page it is on', () => {
+      const extractor = new DomSkeletonExtractor();
+      const newsletter = '<form id="newsletter" method="post" action="/subscribe"><input name="email"></form>';
+      const home = extractor.extract(
+        `<html><body><form method="get" action="/subscribe"><input name="topic"></form>${newsletter}</body></html>`,
+        'https://example.com/'
+      );
+      const article = extractor.extract(`<html><body>${newsletter}</body></html>`, 'https://example.com/article');
+      const alps = buildHeuristicAlps(
+        [
+          { url: 'https://example.com/', urlPattern: '/', depth: 0, skeleton: home },
+          { url: 'https://example.com/article', urlPattern: '/article', depth: 1, skeleton: article },
+        ],
+        [],
+        { startUrl: 'https://example.com/' }
+      );
+
+      const descriptors = alps.alps.descriptor!;
+      const postTargetOf = (stateId: string) => descriptors
+        .find(d => d.id === stateId)!.descriptor!
+        .map(ref => descriptors.find(d => `#${d.id}` === ref.href))
+        .find(d => d?.type === 'unsafe')?.rt;
+      expect(postTargetOf('Home')).toBe('#Home');
+      expect(postTargetOf('Article')).toBe('#Article');
+    });
+
     it('leaves out an uncrawled target that no transition leads to', () => {
       const extractor = new DomSkeletonExtractor();
       const home = extractor.extract(

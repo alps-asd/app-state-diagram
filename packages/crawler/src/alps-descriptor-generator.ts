@@ -681,7 +681,7 @@ export function buildHeuristicAlps(
   }
 
   const classifier = options.classifier;
-  /** "METHOD actionPattern name" -> transition id, so the same form on several pages is one transition */
+  /** "METHOD actionPattern name target" -> transition id, so the same form on several pages is one transition */
   const formTransitionIds = new Map<string, string>();
   // A title or heading on several pages (site name, sidebar) does not tell pages apart
   const pageCountByText = new Map<string, number>();
@@ -795,7 +795,8 @@ export function buildHeuristicAlps(
         : stateId;
 
       const baseId = deriveFormTransitionId(form, transType, targetStateId);
-      const formKey = `${(form.method || 'GET').toUpperCase()} ${actionPattern} ${baseId}`;
+      // A form whose landing is unknown stays on each page it is on, so the target is part of the key
+      const formKey = `${(form.method || 'GET').toUpperCase()} ${actionPattern} ${baseId} ${targetStateId}`;
       let transId = formTransitionIds.get(formKey);
       if (!transId) {
         transId = baseId;
