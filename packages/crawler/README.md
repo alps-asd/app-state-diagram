@@ -249,7 +249,7 @@ pnpm --filter @alps-asd/mcp build
 ## Limitations
 
 - Page text is copied into the draft: titles, headings and link text into `doc`, form labels into field `title`s. On public pages it can include what users wrote, e.g. the titles of forum posts. Review the whole draft before sharing it.
-- A plain link styled with `role="button"`, or one whose path has a word such as `subscribe`, is treated as an action and is not crawled (see [Crawling as a Signed-In User](#crawling-as-a-signed-in-user-playwright)).
+- A plain link styled with `role="button"`, or one with a path segment such as `subscribe` (not `subscribe-now`), is treated as an action and is not crawled (see [Crawling as a Signed-In User](#crawling-as-a-signed-in-user-playwright)).
 - robots.txt is checked for each URL requested and for the URL a response comes from, not for the redirect hops in between.
 - `delayMs` waits before each call to `fetchHtml`. The default fetcher follows up to 5 redirects inside one call without waiting between those requests, and `excludePatterns` is checked on the requested URL before the request and on the final URL after it (a response from an excluded URL is dropped once it has been requested), not on the redirect targets in between. To pace or exclude redirect targets as well, pass a `fetchHtml` that follows redirects itself and checks each request.
 - Does not execute client-side JavaScript (pass a custom `fetchHtml` backed by a browser for JS-only SPAs or authenticated pages, see [Crawling as a Signed-In User](#crawling-as-a-signed-in-user-playwright)).
