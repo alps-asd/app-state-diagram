@@ -10,7 +10,10 @@ export interface RobotsRules {
 
 interface Rule {
   allow: boolean;
-  matcher: RegExp;
+  /** The pattern split on `*`; each part is matched literally */
+  parts: string[];
+  /** The pattern ended in `$` */
+  anchored: boolean;
   /** Longer patterns are more specific and win */
   specificity: number;
 }
@@ -47,10 +50,10 @@ export function parseRobotsTxt(text: string, productToken: string): RobotsRules 
       if (pathAndQuery === '/robots.txt') {
         return true;
       }
-      const path = upperCaseEscapes(pathAndQuery);
+      const path = normalizeEscapes(pathAndQuery);
       let best: Rule | undefined;
       for (const rule of rules) {
-        if (!rule.matcher.test(path)) {
+        if (!matches(rule, path)) {
           continue;
         }
         if (!best || rule.specificity > best.specificity || (rule.specificity === best.specificity && rule.allow)) {
@@ -81,14 +84,16 @@ function parseGroups(text: string): Group[] {
         current = { agents: [], rules: [] };
         groups.push(current);
       }
-      current.agents.push(value.toLowerCase());
+      // `Googlebot/1.2` names the product token `googlebot`
+      current.agents.push(robotsProductToken(value));
       readingAgents = true;
       continue;
     }
-    if (key !== 'allow' && key !== 'disallow' && key !== 'crawl-delay') {
+    if (key === 'allow' || key === 'disallow') {
+      readingAgents = false;
+    } else if (key !== 'crawl-delay') {
       continue;
     }
-    readingAgents = false;
     if (!current) {
       continue;
     }
@@ -105,14 +110,41 @@ function parseGroups(text: string): Group[] {
 }
 
 function compileRule(allow: boolean, pattern: string): Rule {
-  const encoded = upperCaseEscapes(encodeNonAscii(pattern));
+  const encoded = normalizeEscapes(encodeNonAscii(pattern));
   const anchored = encoded.endsWith('$');
   const body = anchored ? encoded.slice(0, -1) : encoded;
-  const source = body
-    .split('*')
-    .map(part => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
-    .join('.*');
-  return { allow, matcher: new RegExp(`^${source}${anchored ? '$' : ''}`), specificity: encoded.length };
+  return { allow, parts: body.split('*'), anchored, specificity: encoded.length };
+}
+
+/**
+ * Each literal part is looked for once, left to right, so the time is linear in the path:
+ * a regex with many `.*` backtracks exponentially on a path the site also controls.
+ */
+function matches(rule: Rule, path: string): boolean {
+  const { parts, anchored } = rule;
+  const first = parts[0];
+  if (!path.startsWith(first)) {
+    return false;
+  }
+  if (parts.length === 1) {
+    return !anchored || path.length === first.length;
+  }
+  const last = parts[parts.length - 1];
+  // Under `$` the last part ends the path; the parts between must fit before it
+  const end = anchored ? path.length - last.length : path.length;
+  if (anchored && (end < first.length || !path.endsWith(last))) {
+    return false;
+  }
+  let position = first.length;
+  const middle = anchored ? parts.slice(1, -1) : parts.slice(1);
+  for (const part of middle) {
+    const found = path.indexOf(part, position);
+    if (found === -1 || found + part.length > end) {
+      return false;
+    }
+    position = found + part.length;
+  }
+  return true;
 }
 
 /** A pattern may be written in UTF-8 (`/bbs/婚活`) while URLs carry it percent-encoded */
@@ -124,6 +156,10 @@ function encodeNonAscii(pattern: string): string {
   return encoded;
 }
 
-function upperCaseEscapes(value: string): string {
-  return value.replace(/%[0-9a-f]{2}/gi, escape => escape.toUpperCase());
+/** RFC 9309 compares URIs with unreserved characters decoded (`%7E` is `~`) and other escapes in one case */
+function normalizeEscapes(value: string): string {
+  return value.replace(/%[0-9a-f]{2}/gi, escape => {
+    const char = String.fromCharCode(parseInt(escape.slice(1), 16));
+    return /[A-Za-z0-9\-._~]/.test(char) ? char : escape.toUpperCase();
+  });
 }

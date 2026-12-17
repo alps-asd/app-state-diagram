@@ -1030,6 +1030,10 @@ describe('robots.txt', () => {
         res.writeHead(robots.status, { 'Content-Type': 'text/plain' }).end(robots.body);
         return;
       }
+      if (req.url === '/old') {
+        res.writeHead(302, { Location: '/private/secret' }).end();
+        return;
+      }
       const html = req.url === '/'
         ? '<a href="/a">A</a><a href="/private/b">B</a><a href="/c">C</a>'
         : `<h1>${req.url}</h1>`;
@@ -1112,6 +1116,25 @@ describe('robots.txt', () => {
     expect(Date.now() - startedAt).toBeLessThan(1500);
     expect(pagePaths()).toEqual(['/']);
     expect(discovery.frontierQueue.map(entry => new URL(entry.url).pathname)).toEqual(['/a', '/private/b', '/c']);
+  });
+
+  it('drops a response redirected to a page that robots.txt disallows', async () => {
+    robots = { status: 200, body: 'User-agent: *\nDisallow: /private/\n' };
+
+    const discovery = await crawl({ startUrl: `${origin}/old` });
+
+    expect(discovery.pages).toEqual([]);
+    expect(discovery.failedUrls).toEqual([
+      { url: `${origin}/old`, stage: 'fetch', error: `Redirected to a page robots.txt disallows: ${origin}/private/secret` },
+    ]);
+  });
+
+  it('says how to crawl a private host with a custom fetchHtml', async () => {
+    robots = { status: 404, body: '' };
+
+    await expect(
+      new AlpsCrawler().discover({ startUrl: `${origin}/`, fetchHtml: async () => '<h1>page</h1>' })
+    ).rejects.toThrow('pass allowPrivateNetwork: true for a private host, or respectRobotsTxt: false');
   });
 
   it('refuses a start URL that robots.txt disallows unless told to ignore robots.txt', async () => {

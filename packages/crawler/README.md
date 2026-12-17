@@ -143,7 +143,9 @@ Before the first page, the crawler reads `/robots.txt` of the host it crawls (RF
 
 - A disallowed page is not fetched; it is reported in `failedUrls` as `Disallowed by robots.txt`. A disallowed `startUrl` rejects the crawl.
 - `Crawl-delay` is waited between fetches when it is longer than `delayMs`. A wait that would outlast `maxDurationMs` ends the crawl, and the URL stays in `frontierQueue` for a resumed crawl.
-- A missing robots.txt (4xx) allows everything. A 5xx or a network error rejects the crawl, since nothing may be crawled while it is unreachable.
+- A missing robots.txt (4xx) allows everything. A 5xx or a network error rejects the crawl, since nothing may be crawled while it is unreachable. A failed page, by contrast, only goes to `failedUrls`.
+- A crawl of a private host (a dev server, an intranet) needs `allowPrivateNetwork: true` for robots.txt, even with a `fetchHtml` that reaches the host itself. Where the built-in fetcher cannot reach the site at all, set `respectRobotsTxt: false`.
+- A response redirected to a disallowed page is dropped and reported in `failedUrls`; the request has been sent by then.
 - The group is the one that names the product token of `userAgent`, else `*`. A site may set rules for AI agents (e.g. `Claude-User`); an agent crawling on a user's behalf can pass `userAgent: 'Claude-User'` to follow them.
 - `userAgent` is what the built-in fetcher sends and what picks the group. A custom `fetchHtml`, such as a browser, sends its own `User-Agent`, while the rules still follow `userAgent`.
 
@@ -238,7 +240,7 @@ pnpm --filter @alps-asd/mcp build
 
 ## Limitations
 
-- robots.txt is read for the host that is crawled. The redirects the fetcher follows are not checked against it.
+- robots.txt is checked for each URL requested and for the URL a response comes from, not for the redirect hops in between.
 - Does not execute client-side JavaScript (pass a custom `fetchHtml` backed by a browser for JS-only SPAs or authenticated pages, see [Crawling as a Signed-In User](#crawling-as-a-signed-in-user-playwright)).
 - Only the host of `startUrl` is crawled, or the host it redirects to. Links to other hosts, subdomains included, are recorded as `type: 'external'` and are not crawled; a page that redirects to another host is reported in `failedUrls`.
 - The default fetcher rejects responses over 5 MB. It never leaves HTTPS: a redirect to HTTP on the same host is followed over HTTPS, and any other HTTPS-to-HTTP redirect is rejected.

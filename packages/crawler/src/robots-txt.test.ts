@@ -69,6 +69,42 @@ describe('parseRobotsTxt', () => {
     expect(parseRobotsTxt('User-agent: *\nDisallow: / # all\n', 'bot').isAllowed('/')).toBe(false);
   });
 
+  it('matches many wildcards in linear time', () => {
+    const rules = parseRobotsTxt(`User-agent: *\nDisallow: /${'*a'.repeat(15)}*b\n`, 'bot');
+    const path = `/${'a'.repeat(69)}`;
+
+    const startedAt = performance.now();
+    expect(rules.isAllowed(path)).toBe(true);
+    expect(rules.isAllowed(`${path}b`)).toBe(false);
+    expect(performance.now() - startedAt).toBeLessThan(100);
+  });
+
+  it('anchors a $ pattern at the end, with wildcards in between', () => {
+    const rules = parseRobotsTxt('User-agent: *\nDisallow: /ab*b$\nDisallow: /x*$\n', 'bot');
+
+    expect(rules.isAllowed('/ab')).toBe(true);
+    expect(rules.isAllowed('/abb')).toBe(false);
+    expect(rules.isAllowed('/ab/c/b')).toBe(false);
+    expect(rules.isAllowed('/ab/c/bd')).toBe(true);
+    expect(rules.isAllowed('/xyz')).toBe(false);
+  });
+
+  it('compares unreserved characters decoded on both sides', () => {
+    const rules = parseRobotsTxt('User-agent: *\nDisallow: /foo/bar/baz\nDisallow: /%7Ejoe/\n', 'bot');
+
+    expect(rules.isAllowed('/foo/bar/%62%61%7A')).toBe(false);
+    expect(rules.isAllowed('/~joe/index.html')).toBe(false);
+    expect(rules.isAllowed('/%7ejoe/index.html')).toBe(false);
+  });
+
+  it('reads a version after the product token, and Crawl-delay between user-agent lines', () => {
+    expect(parseRobotsTxt('User-agent: Claude-User/1.0\nDisallow: /a\n', 'claude-user').isAllowed('/a')).toBe(false);
+
+    const shared = parseRobotsTxt('User-agent: x\nCrawl-delay: 5\nUser-agent: y\nDisallow: /a\n', 'x');
+    expect(shared.isAllowed('/a')).toBe(false);
+    expect(shared.crawlDelayMs).toBe(5000);
+  });
+
   it('ignores rules before any user-agent line', () => {
     expect(parseRobotsTxt('Disallow: /\nUser-agent: *\nAllow: /\n', 'bot').isAllowed('/a')).toBe(true);
   });

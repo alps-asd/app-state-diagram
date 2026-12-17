@@ -573,7 +573,11 @@ export class AlpsCrawler {
         rules = fetchRobotsTxt(origin, timeoutMs, { allowPrivateNetwork, userAgent }).then(
           text => (text === null ? allowAllRobotsRules() : parseRobotsTxt(text, robotsProductToken(userAgent))),
           error => {
-            throw new Error(`robots.txt of ${origin} is unreachable: ${errorMessage(error)}`);
+            throw new Error(
+              `robots.txt of ${origin} is unreachable: ${errorMessage(error)}. It is fetched with the built-in fetcher `
+                + 'even with fetchHtml: pass allowPrivateNetwork: true for a private host, or respectRobotsTxt: false '
+                + 'to crawl without robots.txt'
+            );
           }
         );
         robotsByOrigin.set(origin, rules);
@@ -661,6 +665,7 @@ export class AlpsCrawler {
       enqueue(normalizedStart, 0);
     }
 
+    const crawlStartTime = Date.now();
     if (!(await robotsFor(normalizedStart)).isAllowed(pathAndQuery(normalizedStart))) {
       throw new Error(`robots.txt disallows ${normalizedStart}`);
     }
@@ -670,7 +675,6 @@ export class AlpsCrawler {
     const redirects = new Map<string, string>();
     const failedUrls: FailedUrl[] = [];
     let fetchedPages = 0;
-    const crawlStartTime = Date.now();
     /**
      * Layout of the first page of each {slug} pattern, until a second page confirms the pattern.
      * A {slug} is a guess from the URL alone: /about/%E4%BC%9A%E7%A4%BE and /about/%E6%B2%BF%E9%9D%A9
@@ -813,6 +817,13 @@ export class AlpsCrawler {
           continue;
         }
         if (redirectTarget !== url) {
+          // An unreachable robots.txt disallows everything
+          const allowed = await robotsFor(redirectTarget).then(rules => rules.isAllowed(pathAndQuery(redirectTarget)), () => false);
+          if (!allowed) {
+            visitedUrls.add(redirectTarget);
+            failedUrls.push({ url, stage: 'fetch', error: `Redirected to a page robots.txt disallows: ${redirectTarget}` });
+            continue;
+          }
           redirects.set(url, redirectTarget);
           visitedUrls.add(redirectTarget);
           // A target that was visited but failed has no pattern yet, so this response is still analyzed
