@@ -167,8 +167,8 @@
         <h3>Making a URL from a File</h3>
         <p><code>#profile=</code> holds the profile compressed with raw DEFLATE and encoded as base64url without padding. With PHP:</p>
         <pre><code>php -r 'echo "https://editor.app-state-diagram.com/?view=preview&amp;label=title#profile=", rtrim(strtr(base64_encode(gzdeflate(file_get_contents("alps.json"), 9)), "+/", "-_"), "="), "\n";'</code></pre>
-        <p>To read a returned URL back into a file, pass the part after <code>#profile=</code>:</p>
-        <pre><code>php -r 'echo gzinflate(base64_decode(strtr($argv[1], "-_", "+/")));' '&lt;profile&gt;' &gt; alps.json</code></pre>
+        <p>To read a returned URL back into a file, pass the part after <code>#profile=</code>. It writes a new file; compare it with <code>alps.json</code> before replacing it:</p>
+        <pre><code>php -r '$p = @gzinflate(base64_decode(strtr($argv[1], "-_", "+/"))); if ($p === false) { fwrite(STDERR, "Not a profile URL\n"); exit(1); } echo $p;' '&lt;profile&gt;' &gt; edited.json</code></pre>
     </div>
 
     <h2>✨ Features</h2>
