@@ -301,6 +301,9 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
         };
 
         this.editor.getSession().on('change', () => {
+            // Save waits for the validation of what is in the editor now
+            this.isProfileValid = false;
+            this.updateSaveButton();
             clearTimeout(this.debounceTimer);
             this.debounceTimer = setTimeout(() => this.validateAndPreview(), 300);
         });
