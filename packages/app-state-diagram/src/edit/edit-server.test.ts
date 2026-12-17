@@ -1,8 +1,11 @@
 import * as crypto from 'crypto';
+import { once } from 'events';
 import * as fs from 'fs';
+import * as http from 'http';
 import * as os from 'os';
 import * as path from 'path';
-import { EditServer, startEditServer } from './edit-server';
+import { setTimeout } from 'timers/promises';
+import { EditServer, EditServerOptions, startEditServer } from './edit-server';
 
 const editorDir = path.resolve(__dirname, '../../../../docs');
 const sha1 = (text: string): string => crypto.createHash('sha1').update(text).digest('hex');
@@ -18,15 +21,15 @@ describe('edit server', () => {
   let origin: string;
   let log: jest.SpyInstance;
 
-  const start = async (output?: string): Promise<void> => {
+  const start = async (options: Partial<EditServerOptions> = {}): Promise<void> => {
     server = await startEditServer({
       profile,
       editorDir,
       host: '127.0.0.1',
       port: 0,
-      output,
       html: { enable3d: false },
       backupDir,
+      ...options,
     });
     origin = new URL(server.url).origin;
   };
@@ -41,20 +44,21 @@ describe('edit server', () => {
       method: 'PUT',
       headers: {
         Origin: origin,
-        Cookie: await cookieOf(),
-        'X-Alps-Base': sha1(fs.readFileSync(profile, 'utf-8')),
+        Cookie: headers.Cookie ?? (await cookieOf()),
+        'X-Alps-Base': headers['X-Alps-Base'] ?? sha1(fs.readFileSync(profile, 'utf-8')),
         ...headers,
       },
       body,
     });
 
-  const backups = (): string[] => (fs.existsSync(backupDir) ? fs.readdirSync(backupDir) : []);
+  const backups = (): string[] => fs.readdirSync(backupDir);
   const savedLines = (): unknown[] => log.mock.calls.filter(([line]) => String(line).startsWith('Saved '));
 
   beforeEach(async () => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asd-edit-'));
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asd-edit-test-'));
     profile = path.join(dir, 'alps.json');
     backupDir = path.join(dir, 'backup');
+    fs.mkdirSync(backupDir);
     fs.writeFileSync(profile, profileWithTitle('Shop'));
     log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
     await start();
@@ -206,11 +210,32 @@ describe('edit server', () => {
     });
 
     it('lets only one of two saves from the same version through', async () => {
-      const statuses = await Promise.all([put(profileWithTitle('A')), put(profileWithTitle('B'))]).then((responses) =>
-        responses.map((res) => res.status)
-      );
+      const headers = { Cookie: await cookieOf(), 'X-Alps-Base': sha1(fs.readFileSync(profile, 'utf-8')) };
+
+      const responses = await Promise.all([put(profileWithTitle('A'), headers), put(profileWithTitle('B'), headers)]);
+      const statuses = responses.map((res) => res.status);
 
       expect(statuses.sort()).toEqual([200, 409]);
+    });
+
+    it('checks the base against the file as it is once the body has arrived', async () => {
+      const req = http.request(`${origin}/profile`, {
+        method: 'PUT',
+        headers: { Origin: origin, Cookie: await cookieOf(), 'X-Alps-Base': sha1(original) },
+      });
+      const response = once(req, 'response');
+      const changed = profileWithTitle('Changed');
+      const elsewhere = profileWithTitle('Elsewhere');
+
+      req.write(changed.slice(0, 10));
+      await setTimeout(50);
+      fs.writeFileSync(profile, elsewhere);
+      req.end(changed.slice(10));
+      const [res] = (await response) as [http.IncomingMessage];
+      res.resume();
+
+      expect(res.statusCode).toBe(409);
+      expect(fs.readFileSync(profile, 'utf-8')).toBe(elsewhere);
     });
 
     it('saves an XML profile', async () => {
@@ -223,7 +248,7 @@ describe('edit server', () => {
     it('regenerates the HTML page after a save', async () => {
       await server.close();
       const output = path.join(dir, 'alps.html');
-      await start(output);
+      await start({ output });
 
       expect((await put(profileWithTitle('Regenerated'))).status).toBe(200);
       expect(fs.readFileSync(output, 'utf-8')).toContain('Regenerated');
@@ -231,7 +256,7 @@ describe('edit server', () => {
 
     it('still reports the save when the HTML page cannot be written', async () => {
       await server.close();
-      await start(path.join(dir, 'missing', 'alps.html'));
+      await start({ output: path.join(dir, 'missing', 'alps.html') });
       const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
       const changed = profileWithTitle('Changed');
 
@@ -250,7 +275,11 @@ describe('edit server', () => {
     fs.rmSync(profile);
 
     const page = await fetch(server.url);
-    const saved = await fetch(`${origin}/profile`, { method: 'PUT', headers: { Origin: origin, Cookie: cookie }, body: '{}' });
+    const saved = await fetch(`${origin}/profile`, {
+      method: 'PUT',
+      headers: { Origin: origin, Cookie: cookie },
+      body: profileWithTitle('Gone'),
+    });
 
     expect(page.status).toBe(500);
     expect((await json(page)).error).toContain('ENOENT');
@@ -264,7 +293,31 @@ describe('edit server', () => {
     const { port } = new URL(server.url);
 
     await expect(
-      startEditServer({ profile, editorDir, host: '127.0.0.1', port: Number(port), html: { enable3d: false } })
+      startEditServer({ profile, editorDir, host: '127.0.0.1', port: Number(port), html: { enable3d: false }, backupDir })
     ).rejects.toThrow('EADDRINUSE');
+  });
+
+  it('keeps backups in a new private directory when none is given', async () => {
+    await server.close();
+    await start({ backupDir: undefined });
+    try {
+      expect((await put(profileWithTitle('Changed'))).status).toBe(200);
+
+      expect(path.dirname(server.backupDir)).toBe(os.tmpdir());
+      expect(fs.statSync(server.backupDir).mode & 0o777).toBe(0o700);
+      const kept = fs.readdirSync(server.backupDir).map((name) => fs.readFileSync(path.join(server.backupDir, name), 'utf-8'));
+      expect(kept).toEqual([profileWithTitle('Shop')]);
+    } finally {
+      fs.rmSync(server.backupDir, { recursive: true, force: true });
+    }
+  });
+
+  it('puts an IPv6 host in brackets in the URL', async () => {
+    await server.close();
+    await start({ host: '::1' });
+
+    expect(server.url).toMatch(/^http:\/\/\[::1\]:\d+\/\?token=[0-9a-f]{32}$/);
+    expect((await fetch(server.url)).status).toBe(200);
+    expect((await put(profileWithTitle('Changed'))).status).toBe(200);
   });
 });

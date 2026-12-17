@@ -26,13 +26,14 @@ export interface EditServerOptions {
   /** HTML page regenerated after every save */
   output?: string;
   html: HtmlDocumentOptions;
-  /** Where the previous version goes on every save (default: <tmpdir>/asd-edit) */
+  /** Existing directory for the previous version on every save (default: a new private one under <tmpdir>) */
   backupDir?: string;
 }
 
 export interface EditServer {
   /** Editor URL with the token that grants access */
   url: string;
+  backupDir: string;
   close(): Promise<void>;
 }
 
@@ -103,8 +104,9 @@ function findErrors(content: string): string | null {
 export async function startEditServer(options: EditServerOptions): Promise<EditServer> {
   const { profile, output } = options;
   const editorDir = path.resolve(options.editorDir);
-  const backupDir = options.backupDir ?? path.join(os.tmpdir(), 'asd-edit');
   const indexHtml = fs.readFileSync(path.join(editorDir, 'index.html'), 'utf-8');
+  // mkdtemp makes it 0700: backups stay private on a shared machine.
+  const backupDir = options.backupDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'asd-edit-'));
   const token = crypto.randomBytes(16).toString('hex');
   // One save at a time, so each one checks its base against what the previous one wrote.
   let saving: Promise<void> = Promise.resolve();
@@ -144,18 +146,9 @@ export async function startEditServer(options: EditServerOptions): Promise<EditS
       sendJson(res, 403, { error: 'Open the editor from the URL that asd --edit printed, then save again.' });
       return;
     }
-    const current = fs.readFileSync(profile, 'utf-8');
-    if (req.headers['x-alps-base'] !== sha1(current)) {
-      sendJson(res, 409, { error: `${profile} was changed after the editor opened it. Reload the editor.` });
-      return;
-    }
     const body = await readBody(req);
     if (body === null) {
       sendJson(res, 413, { error: `The profile is larger than ${MAX_BODY_BYTES / 1024 / 1024} MB.` });
-      return;
-    }
-    if (body === current) {
-      sendJson(res, 200, { version: sha1(current) });
       return;
     }
     const errors = findErrors(body);
@@ -163,8 +156,17 @@ export async function startEditServer(options: EditServerOptions): Promise<EditS
       sendJson(res, 422, { error: errors });
       return;
     }
+    // Read last, so that nothing written while the body arrived is overwritten.
+    const current = fs.readFileSync(profile, 'utf-8');
+    if (req.headers['x-alps-base'] !== sha1(current)) {
+      sendJson(res, 409, { error: `${profile} was changed after the editor opened it. Reload the editor.` });
+      return;
+    }
+    if (body === current) {
+      sendJson(res, 200, { version: sha1(current) });
+      return;
+    }
 
-    fs.mkdirSync(backupDir, { recursive: true });
     const ext = path.extname(profile);
     const stamp = new Date().toISOString().replace(/[-:]/g, '');
     const backup = path.join(
@@ -219,8 +221,11 @@ export async function startEditServer(options: EditServerOptions): Promise<EditS
   const { port } = server.address() as AddressInfo;
   const close = promisify(server.close.bind(server));
 
+  const host = options.host.includes(':') ? `[${options.host}]` : options.host;
+
   return {
-    url: `http://${options.host}:${port}/?token=${token}`,
+    url: `http://${host}:${port}/?token=${token}`,
+    backupDir,
     close: async () => {
       server.closeAllConnections();
       await close();

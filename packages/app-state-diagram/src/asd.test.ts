@@ -1,5 +1,4 @@
 import { spawn, spawnSync } from 'child_process';
-import { once } from 'events';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -222,11 +221,38 @@ describe('asd --edit', () => {
     expect(result.stderr).toBe('--listen takes host:port, e.g. 127.0.0.1:8080\n');
   });
 
+  it('refuses -o that is the profile itself or a link to it', () => {
+    const link = path.join(dir, 'link.json');
+    fs.symlinkSync(profile, link);
+
+    for (const output of [profile, path.relative(process.cwd(), profile), link]) {
+      const result = run('-o', output);
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toBe('-o must not be the profile being edited\n');
+    }
+  });
+
+  /** Starts `asd --edit` and resolves once it has printed its URL and backup directory. */
+  const startEditing = async (...args: string[]) => {
+    const child = spawn(process.execPath, [cli, '--edit', ...args, profile]);
+    let printed = '';
+    for await (const chunk of child.stdout) {
+      printed += chunk;
+      if (printed.includes('Press Ctrl+C to stop.')) break;
+    }
+    const backups = /^Backups: (.+)$/m.exec(printed)![1];
+    const stop = () => {
+      child.kill();
+      fs.rmSync(backups, { recursive: true, force: true });
+    };
+    return { printed, backups, stop };
+  };
+
   it('serves the editor copied into dist', async () => {
-    const child = spawn(process.execPath, [cli, '--edit', '-f', 'html', profile]);
+    const { printed, backups, stop } = await startEditing('-f', 'html');
     try {
-      const [firstLine] = (await once(child.stdout, 'data')).map(String);
-      const url = /^Editing .+ at (http:\/\/127\.0\.0\.1:\d+\/\?token=[0-9a-f]{32})$/m.exec(firstLine)![1];
+      const url = /^Editing .+ at (http:\/\/127\.0\.0\.1:\d+\/\?token=[0-9a-f]{32})$/m.exec(printed)![1];
 
       const page = await fetch(url);
       const script = await fetch(new URL('/js/scripts.js', url));
@@ -234,8 +260,18 @@ describe('asd --edit', () => {
       expect(page.status).toBe(200);
       expect(await page.text()).toContain('window.ALPS_INITIAL_CONTENT');
       expect(await script.text()).toContain("this.saveButton.id = 'saveButton'");
+      expect(path.dirname(backups)).toBe(os.tmpdir());
     } finally {
-      child.kill();
+      stop();
+    }
+  });
+
+  it('listens on an IPv6 host given in brackets', async () => {
+    const { printed, stop } = await startEditing('--listen', '[::1]:0');
+    try {
+      expect(printed).toMatch(/^Editing .+ at http:\/\/\[::1\]:\d+\/\?token=[0-9a-f]{32}$/m);
+    } finally {
+      stop();
     }
   });
 });

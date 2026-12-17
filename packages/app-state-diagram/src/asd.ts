@@ -106,20 +106,31 @@ Options:
           console.error('--edit does not work with --watch, --echo, --validate, --tag or -f other than html');
           process.exit(1);
         }
-        const listen = /^(.+):(\d+)$/.exec(options.listen);
-        if (!listen || Number(listen[2]) > 65535) {
+        // An IPv6 host comes in brackets: [::1]:8080
+        const listen = /^(?:\[(.+)\]|(.+)):(\d+)$/.exec(options.listen);
+        if (!listen || Number(listen[3]) > 65535) {
           console.error('--listen takes host:port, e.g. 127.0.0.1:8080');
+          process.exit(1);
+        }
+        // realpath catches the profile behind a symlink too; an -o that does not exist yet cannot be it.
+        if (
+          options.output &&
+          fs.existsSync(options.output) &&
+          fs.realpathSync(options.output) === fs.realpathSync(absolutePath)
+        ) {
+          console.error('-o must not be the profile being edited');
           process.exit(1);
         }
         const server = await startEditServer({
           profile: inputFile,
           editorDir: path.join(__dirname, 'editor'),
-          host: listen[1],
-          port: Number(listen[2]),
+          host: listen[1] ?? listen[2],
+          port: Number(listen[3]),
           output: options.output,
           html: htmlOptions,
         });
         console.log(`Editing ${inputFile} at ${server.url}`);
+        console.log(`Backups: ${server.backupDir}`);
         console.log('Press Ctrl+C to stop.');
         return;
       }
