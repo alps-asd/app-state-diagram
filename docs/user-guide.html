@@ -47,6 +47,15 @@
             border-radius: 3px;
             font-family: monospace;
         }
+        pre {
+            background: #f0f0f0;
+            padding: 10px;
+            border-radius: 3px;
+            overflow-x: auto;
+        }
+        pre code {
+            padding: 0;
+        }
         a {
             color: #0066cc;
             text-decoration: none;
@@ -91,6 +100,7 @@
         <h3>Opening Existing Files</h3>
         <p><strong>Drag & Drop:</strong> Simply drag any ALPS file (JSON, XML, or downloaded HTML) onto the editor window.</p>
         <p><strong>Supported formats:</strong> <code>.json</code>, <code>.xml</code>, <code>.html</code></p>
+        <p><strong>URL:</strong> Open a Share URL to load the profile it contains (see <a href="#share-url">Sharing by URL</a>).</p>
     </div>
 
     <h2>⌨️ Keyboard Shortcuts</h2>
@@ -136,6 +146,29 @@
             <li><strong>SVG</strong> - State diagram as vector graphics</li>
             <li><strong>Profile (JSON/XML)</strong> - ALPS source in your current format</li>
         </ul>
+    </div>
+
+    <h2 id="share-url">🔗 Sharing by URL</h2>
+
+    <div class="feature">
+        <h3>Share URL</h3>
+        <p>Click <strong>Share URL</strong> to copy a URL that contains the profile in the editor. Opening the URL loads that profile, so you can send a profile for review and get the edited one back the same way.</p>
+        <p>The profile is in the URL fragment (<code>#profile=</code>), which the browser does not send to the server.</p>
+
+        <h3>URL Parameters</h3>
+        <ul>
+            <li><code>view=document</code>, <code>view=diagram</code>, <code>view=preview</code> - View mode to open in</li>
+            <li><code>label=title</code> - Show titles instead of IDs</li>
+            <li><code>tag=a,b</code> - Filter by tags; add <code>tagOnly=1</code> to show the tagged parts only</li>
+            <li><code>size=original</code>, <code>size=fit</code>, <code>size=half</code> - Diagram size</li>
+        </ul>
+        <p>Example: <code>https://editor.app-state-diagram.com/?view=preview&amp;label=title#profile=…</code></p>
+
+        <h3>Making a URL from a File</h3>
+        <p><code>#profile=</code> holds the profile compressed with raw DEFLATE and encoded as base64url without padding. With PHP:</p>
+        <pre><code>php -r 'echo "https://editor.app-state-diagram.com/?view=preview&amp;label=title#profile=", rtrim(strtr(base64_encode(gzdeflate(file_get_contents("alps.json"), 9)), "+/", "-_"), "="), "\n";'</code></pre>
+        <p>To read a returned URL back into a file, pass the part after <code>#profile=</code>:</p>
+        <pre><code>php -r 'echo gzinflate(base64_decode(strtr($argv[1], "-_", "+/")));' '&lt;profile&gt;' &gt; alps.json</code></pre>
     </div>
 
     <h2>✨ Features</h2>
