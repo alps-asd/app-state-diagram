@@ -438,6 +438,7 @@ describe('MCP Handler Functions', () => {
         },
         stats: {
           totalUrls: 2,
+          fetchedPages: 2,
           uniquePatterns: 2,
           aiCallsMade: 0,
           tokensEstimated: 0,
@@ -452,10 +453,19 @@ describe('MCP Handler Functions', () => {
               url: 'https://example.com/',
               urlPattern: '/',
               depth: 0,
-              skeleton: { title: 'Home', forms: [], links: [{ href: '/products' }] },
+              skeleton: { title: 'Shop', forms: [], links: [{ href: '/products' }] },
+            },
+            {
+              url: 'https://example.com/products',
+              urlPattern: '/products',
+              depth: 1,
+              skeleton: { forms: [], links: [] },
             },
           ],
-          edges: [],
+          edges: [
+            { fromPattern: '/', toPattern: '/products', type: 'navigation', linkText: 'All products' },
+            { fromPattern: '/', toPattern: '/products', type: 'navigation', linkText: 'Shop now' },
+          ],
         },
       });
 
@@ -485,7 +495,14 @@ describe('MCP Handler Functions', () => {
         })
       );
       expect(result.content[0].text).toContain('✅ Crawled https://example.com');
+      expect(result.content[0].text).toContain('Pages fetched: 2');
       expect(result.content[0].text).toContain('Unique page patterns: 2');
+      expect(result.content[0].text).toContain(
+        '- `/` (forms: 0, links: 1)\n  - Sample URL: https://example.com/\n- `/products`'
+      );
+      expect(result.content[0].text).toContain(
+        '- `/products` (forms: 0, links: 0)\n  - Sample URL: https://example.com/products\n  - Linked as: "All products", "Shop now"\n'
+      );
       expect(result.content[0].text).toContain('"goProducts"');
     });
 

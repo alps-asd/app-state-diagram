@@ -81,6 +81,11 @@ describe('html-parser', () => {
     expect(getTextContent(doc)).toBe('Live');
   });
 
+  it('decodes arrows and typographic quotes used in pagination and titles', () => {
+    expect(decodeHtmlEntities('Next &rarr; &larr; Previous &ldquo;quote&rdquo;')).toBe('Next → ← Previous “quote”');
+    expect(decodeHtmlEntities('&lArr; &rArr; &hArr;')).toBe('⇐ ⇒ ⇔');
+  });
+
   it('does not resolve Object.prototype properties as HTML entities and decodes &yen;', () => {
     expect(decodeHtmlEntities('&constructor; &toString; &yen;100')).toBe('&constructor; &toString; ¥100');
   });

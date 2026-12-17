@@ -523,18 +523,25 @@ function singularizeSimple(word: string): string {
   return word;
 }
 
+const PAGE_EXT_RE = /\.(?:html?|php|aspx)$/i;
+const PARAM_RE = /\{[^}]+\}/g;
+/** A word before a parameter (`page-{page_id}`) names the state; a short prefix (`a_{a_id}`) does not */
+const NAMING_PREFIX_RE = /[a-zA-Z]{3}/;
+
 /**
  * Derive a readable PascalCase ALPS State ID from a URL pattern.
  */
 export function deriveStateIdFromPattern(urlPattern: string): string {
-  const segments = urlPattern.split('/').filter(Boolean);
+  const segments = urlPattern.split('/').filter(Boolean).map(s => s.replace(PAGE_EXT_RE, ''));
   if (segments.length === 0) {
     return 'Home';
   }
 
   const last = segments[segments.length - 1];
   const isDetail = last.includes('{');
-  const staticSegments = segments.filter(s => !s.includes('{'));
+  const staticSegments = segments
+    .map(s => (s.includes('{') ? s.replace(PARAM_RE, '') : s))
+    .filter((s, i) => !segments[i].includes('{') || NAMING_PREFIX_RE.test(s));
 
   if (staticSegments.length === 0) {
     return isDetail ? 'ResourceDetail' : 'Home';
@@ -568,6 +575,12 @@ function inferFormTransitionType(form: FormInfo): 'safe' | 'unsafe' | 'idempoten
 
 const ID_WORD_RE = /[a-zA-Z0-9]/;
 const DO_PREFIXED_RE = /^Do[A-Z0-9]/;
+const MAX_EVIDENCE_TEXTS = 5;
+
+function quoteTexts(texts: Iterable<string>): string {
+  return [...new Set(texts)].slice(0, MAX_EVIDENCE_TEXTS).map(t => JSON.stringify(t)).join(', ');
+}
+
 /** Lets a relative action be parsed for its pathname */
 const PATHNAME_BASE = 'https://example.com';
 
@@ -672,6 +685,26 @@ export function buildHeuristicAlps(
   const classifier = options.classifier;
   /** "METHOD actionPattern name" -> transition id, so the same form on several pages is one transition */
   const formTransitionIds = new Map<string, string>();
+  // A title or heading on several pages (site name, sidebar) does not tell pages apart
+  const pageCountByText = new Map<string, number>();
+  for (const { skeleton } of pages) {
+    for (const text of new Set([skeleton.title, ...(skeleton.headings ?? []).map(h => h.text)])) {
+      if (text) {
+        pageCountByText.set(text, (pageCountByText.get(text) ?? 0) + 1);
+      }
+    }
+  }
+  const isDistinctive = (text: string) => pageCountByText.get(text) === 1;
+  /** Link texts seen per transition: evidence for the client that names it */
+  const linkTextsByTransition = new Map<string, Set<string>>();
+  const noteLinkText = (transId: string, text: string | undefined) => {
+    if (!text) {
+      return;
+    }
+    const texts = linkTextsByTransition.get(transId) ?? new Set<string>();
+    texts.add(text);
+    linkTextsByTransition.set(transId, texts);
+  };
 
   for (const page of pages) {
     const stateId = registerPatternState(page.urlPattern);
@@ -709,10 +742,10 @@ export function buildHeuristicAlps(
             id: transId,
             type: transType,
             rt: `#${targetStateId}`,
-            ...(edge.linkText ? { title: edge.linkText } : {}),
             doc: { value: `Action link to ${edge.toPattern}` },
           });
         }
+        noteLinkText(transId, edge.linkText);
         pushStateRef(transId);
         continue;
       }
@@ -727,10 +760,10 @@ export function buildHeuristicAlps(
           id: transId,
           type: 'safe',
           rt: `#${targetStateId}`,
-          ...(edge.linkText ? { title: edge.linkText } : {}),
           doc: { value: `Navigate to ${targetStateId} (${edge.toPattern})` },
         });
       }
+      noteLinkText(transId, edge.linkText);
       pushStateRef(transId);
     }
 
@@ -748,6 +781,14 @@ export function buildHeuristicAlps(
       }
 
       const transType = inferFormTransitionType(form);
+      // Reloads the page with nothing to send (e.g. a JS-driven "Add to basket" button); another URL of
+      // the same pattern (/products/456 from /products/123) is a link to a different page, and so is
+      // the page without its query (a GET submission from /search?q=foo leads to /search)
+      const reloadsPage = (!form.action || form.action.split('#')[0] === page.url.split('#')[0])
+        && !new URL(page.url).search;
+      if (transType === 'safe' && form.inputs.length === 0 && actionPattern === page.urlPattern && reloadsPage) {
+        continue;
+      }
       // A GET form leads to its action page. Where another method lands is unknown,
       // so it stays on the current state unless the action is itself a crawled page.
       const targetStateId = transType === 'safe'
@@ -779,40 +820,66 @@ export function buildHeuristicAlps(
         formFieldRefs.push({ href: `#${semId}` });
       }
 
+      const formEvidence: string[] = [];
+      if (form.heading) {
+        formEvidence.push(`Form heading: ${JSON.stringify(form.heading)}`);
+      }
+      if (form.submitText) {
+        formEvidence.push(`Submit button: ${JSON.stringify(form.submitText)}`);
+      }
+
       const existing = transitionsMap.get(transId);
       if (existing) {
+        const doc = typeof existing.doc === 'object' ? existing.doc.value : existing.doc;
+        const newEvidence = formEvidence.filter(line => !doc?.includes(line));
+        if (newEvidence.length > 0) {
+          existing.doc = { value: [doc, ...newEvidence].filter(Boolean).join('. ') };
+        }
         const knownRefs = new Set((existing.descriptor ?? []).map(d => d.href));
         const newRefs = formFieldRefs.filter(ref => !knownRefs.has(ref.href));
         if (newRefs.length > 0) {
           existing.descriptor = [...(existing.descriptor ?? []), ...newRefs];
         }
       } else {
-        const label = form.submitText || form.heading || transId;
+        const docParts = [`${form.method || 'GET'} ${form.action || page.urlPattern}`, ...formEvidence];
         transitionsMap.set(transId, {
           id: transId,
           type: transType,
           rt: `#${targetStateId}`,
-          title: label,
-          doc: {
-            value: `${form.method || 'GET'} ${form.action || page.urlPattern}`,
-          },
+          doc: { value: docParts.join('. ') },
           ...(formFieldRefs.length > 0 ? { descriptor: formFieldRefs } : {}),
         });
       }
       pushStateRef(transId);
     }
 
+    const { title, description, headings = [] } = page.skeleton;
+    const stateDocParts = [`Page state for ${page.urlPattern}`, `Sample URL: ${page.url}`];
+    if (title && isDistinctive(title)) {
+      stateDocParts.push(`Page title: ${JSON.stringify(title)}`);
+    }
+    const pageHeadings = headings.map(h => h.text).filter(isDistinctive);
+    if (pageHeadings.length > 0) {
+      stateDocParts.push(`Headings: ${quoteTexts(pageHeadings)}`);
+    }
+    if (description) {
+      stateDocParts.push(`Description: ${JSON.stringify(description)}`);
+    }
     statesMap.set(stateId, {
       id: stateId,
       type: 'semantic',
-      ...(page.skeleton.title ? { title: page.skeleton.title } : {}),
-      doc: {
-        value: page.skeleton.description || `Page state for ${page.urlPattern}`,
-      },
+      doc: { value: stateDocParts.join('. ') },
       ...(stateRefIds.length > 0
         ? { descriptor: stateRefIds.map(id => ({ href: `#${id}` })) }
         : {}),
     });
+  }
+
+  for (const [transId, texts] of linkTextsByTransition) {
+    const transition = transitionsMap.get(transId);
+    if (transition?.doc && typeof transition.doc === 'object') {
+      transition.doc = { value: `${transition.doc.value}. Link text: ${quoteTexts(texts)}` };
+    }
   }
 
   const docTitle = options.title

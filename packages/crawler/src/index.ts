@@ -53,9 +53,12 @@ import * as net from 'node:net';
 import {
   UrlPatternClassifier,
   UrlPattern,
+  UrlClassification,
   normalizeCrawlUrl,
+  normalizePathname,
 } from './url-pattern-classifier.js';
 import { DomSkeletonExtractor, DomSkeleton } from './dom-skeleton-extractor.js';
+import { isSameLayout, pageLayout } from './page-layout.js';
 import {
   PageDescriptors,
   buildHeuristicAlps,
@@ -186,7 +189,9 @@ export interface CrawlResult {
   scopeHost: string;
   /** Crawl statistics */
   stats: {
+    /** URLs seen, including those skipped because their pattern was already analyzed */
     totalUrls: number;
+    fetchedPages: number;
     uniquePatterns: number;
     aiCallsMade: number;
     tokensEstimated: number;
@@ -205,6 +210,9 @@ export interface CrawlResult {
 const STATIC_ASSET_EXT_RE = /\.(?:png|jpe?g|gif|svg|webp|ico|bmp|avif|css|m?js|map|pdf|zip|tar|gz|tgz|rar|7z|mp3|mp4|webm|ogg|wav|woff2?|ttf|eot|otf|xml|json|csv|txt)$/i;
 const MAX_HTML_BYTES = 5 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
+/** Pages of one {slug} pattern analyzed apart for their layouts, before the rest count as the pattern */
+const MAX_LAYOUT_SPLITS = 3;
+const PERCENT_ESCAPE_RE = /%[0-9a-f]{2}/gi;
 
 /**
  * Compile an exclude pattern (glob string, anchored regex string, or RegExp) into a stateless RegExp.
@@ -375,7 +383,17 @@ export async function defaultFetchHtml(
           throw new Error(`Too many redirects (>${MAX_REDIRECTS})`);
         }
         await response.body?.cancel();
-        currentUrl = new URL(location, currentUrl).href;
+        const nextUrl = new URL(location, currentUrl);
+        const previousUrl = new URL(currentUrl);
+        if (nextUrl.protocol === 'http:' && previousUrl.protocol === 'https:') {
+          // Same-host redirects keep HTTPS, as a browser with HSTS would
+          const downgraded = nextUrl.href;
+          nextUrl.protocol = 'https:';
+          if (nextUrl.host !== previousUrl.host || nextUrl.href === previousUrl.href) {
+            throw new Error(`Redirect downgrades HTTPS to HTTP: ${downgraded}`);
+          }
+        }
+        currentUrl = nextUrl.href;
         continue;
       }
 
@@ -473,6 +491,7 @@ export class AlpsCrawler {
     const normalizedStart = normalizeCrawlUrl(startUrl);
     // Follows the start URL's redirect (e.g. example.com -> www.example.com) and restores it on resume
     let scopeHost = resumeState?.scopeHost || new URL(normalizedStart).hostname;
+    const httpsOnly = new URL(normalizedStart).protocol === 'https:';
 
     const visitedUrls = new Set<string>(
       (resumeState?.visitedUrls ?? []).map(u => {
@@ -486,6 +505,12 @@ export class AlpsCrawler {
     const queuedUrls = new Set<string>();
     const frontierQueue: FrontierEntry[] = [];
 
+    const fetchPage = async (target: string): Promise<FetchedPage> => {
+      const response = await fetchHtml(target);
+      fetchedPages++;
+      return typeof response === 'string' ? { html: response, url: target } : response;
+    };
+
     /** Normalized URL when it is an in-scope, non-excluded HTML candidate; otherwise null. */
     const toCrawlTarget = (rawUrl: string): string | null => {
       let normalized: string;
@@ -498,6 +523,14 @@ export class AlpsCrawler {
       }
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
         return null;
+      }
+      if (httpsOnly && parsed.protocol === 'http:') {
+        // An explicit port names another service, not the HTTPS site being crawled
+        if (parsed.port !== '') {
+          return null;
+        }
+        parsed.protocol = 'https:';
+        normalized = parsed.href;
       }
       if (parsed.hostname !== scopeHost || STATIC_ASSET_EXT_RE.test(parsed.pathname)) {
         return null;
@@ -535,6 +568,36 @@ export class AlpsCrawler {
     const failedUrls: FailedUrl[] = [];
     let fetchedPages = 0;
     const crawlStartTime = Date.now();
+    /**
+     * Layout of the first page of each {slug} pattern, until a second page confirms the pattern.
+     * A {slug} is a guess from the URL alone: /about/%E4%BC%9A%E7%A4%BE and /about/%E6%B2%BF%E9%9D%A9
+     * may be two pages, not two values of one page.
+     */
+    const layoutToConfirm = new Map<
+      string,
+      { layouts: Array<{ layout: Set<string>; pattern: string }>; paths: Set<string>; splits: number }
+    >();
+    /** A page whose layout repeats a page analyzed apart from its {slug} pattern: links to it lead there */
+    const patternOfAnalyzedUrl = new Map<string, string>();
+    const pathOf = (pageUrl: string) =>
+      normalizePathname(new URL(pageUrl).pathname).replace(PERCENT_ESCAPE_RE, escape => escape.toUpperCase());
+    const isHttp = (pageUrl: string) => URL.canParse(pageUrl) && new URL(pageUrl).protocol === 'http:';
+    // A page already compared for its {slug} pattern (the same path under another query) is not fetched again
+    const needsFetch = (pageUrl: string, prediction: UrlClassification) =>
+      prediction.isNewPattern || layoutToConfirm.get(prediction.pattern.pattern)?.paths.has(pathOf(pageUrl)) === false;
+
+    const followLinks = (skeleton: DomSkeleton, fromPattern: string, depth: number) => {
+      for (const link of skeleton.links) {
+        if (link.type === 'external') {
+          continue;
+        }
+        pageLinks.push({ fromPattern, href: link.url, linkText: link.text, type: link.type });
+        // Do not auto-GET action links (e.g. /logout, /items/5/delete, data-method="delete")
+        if (link.type !== 'action' && depth + 1 <= maxDepth) {
+          enqueue(link.url, depth + 1);
+        }
+      }
+    };
 
     while (
       frontierQueue.length > 0 &&
@@ -562,7 +625,7 @@ export class AlpsCrawler {
 
       // Predict without mutating so a failed fetch never blocks other URLs of the same pattern
       const prediction = urlClassifier.predict(url);
-      if (!prediction.isNewPattern) {
+      if (!needsFetch(url, prediction)) {
         // Count the URL against the already-registered pattern and skip redundant fetch
         urlClassifier.classify(url);
         continue;
@@ -583,13 +646,36 @@ export class AlpsCrawler {
 
       let fetched: FetchedPage;
       try {
-        const response = await fetchHtml(url);
-        fetched = typeof response === 'string' ? { html: response, url } : response;
+        fetched = await fetchPage(url);
+        // A browser follows a redirect to HTTP; fetch the HTTPS URL it points at, as the default fetcher does
+        if (httpsOnly && isHttp(fetched.url)) {
+          const upgraded = toCrawlTarget(fetched.url);
+          if (upgraded === null || upgraded === url) {
+            throw new Error(`Redirected from HTTPS to HTTP: ${fetched.url}`);
+          }
+          if (!needsFetch(upgraded, urlClassifier.predict(upgraded))) {
+            // Its pattern is analyzed already: record the response as a redirect to the HTTPS URL
+            fetched = { ...fetched, url: upgraded };
+          } else if (fetchedPages >= maxPages) {
+            // The HTTPS URL is left for a resumed crawl, which skips visited URLs (a failed fetch is one)
+            redirects.set(url, upgraded);
+            visitedUrls.delete(upgraded);
+            frontierQueue.unshift({ url: upgraded, depth });
+            break;
+          } else {
+            if (delayMs > 0) {
+              await sleep(delayMs);
+            }
+            fetched = await fetchPage(upgraded);
+            if (isHttp(fetched.url)) {
+              throw new Error(`Redirected from HTTPS to HTTP: ${fetched.url}`);
+            }
+          }
+        }
       } catch (error) {
         failedUrls.push({ url, stage: 'fetch', error: errorMessage(error) });
         continue;
       }
-      fetchedPages++;
 
       let pageUrl = url;
       if (fetched.url !== url) {
@@ -605,7 +691,7 @@ export class AlpsCrawler {
           redirects.set(url, redirectTarget);
           visitedUrls.add(redirectTarget);
           // A target that was visited but failed has no pattern yet, so this response is still analyzed
-          if (!urlClassifier.predict(redirectTarget).isNewPattern) {
+          if (!needsFetch(redirectTarget, urlClassifier.predict(redirectTarget))) {
             continue;
           }
           pageUrl = redirectTarget;
@@ -620,25 +706,47 @@ export class AlpsCrawler {
         continue;
       }
       // Commit the URL pattern only after fetch & extraction succeeded
-      const fromPattern = urlClassifier.classify(pageUrl).pattern.pattern;
+      let pattern: UrlPattern;
+      const known = urlClassifier.predict(pageUrl);
+      const pending = known.isNewPattern ? undefined : layoutToConfirm.get(known.pattern.pattern);
+      if (!pending) {
+        pattern = urlClassifier.classify(pageUrl).pattern;
+        if (pattern.params.some(param => param.replace(/\d+$/, '') === 'slug')) {
+          layoutToConfirm.set(pattern.pattern, {
+            layouts: [{ layout: pageLayout(fetched.html), pattern: pattern.pattern }],
+            paths: new Set([pathOf(pageUrl)]),
+            splits: 0,
+          });
+        }
+      } else {
+        const layout = pageLayout(fetched.html);
+        // A layout seen before under this pattern means its pages repeat a template
+        const seen = pending.layouts.find(candidate => isSameLayout(candidate.layout, layout));
+        if (seen) {
+          layoutToConfirm.delete(known.pattern.pattern);
+          urlClassifier.classify(pageUrl);
+          if (seen.pattern !== known.pattern.pattern) {
+            patternOfAnalyzedUrl.set(pageUrl, seen.pattern);
+          }
+          followLinks(skeleton, seen.pattern, depth);
+          continue;
+        }
+        pattern = urlClassifier.registerPath(pageUrl).pattern;
+        pending.layouts.push({ layout, pattern: pattern.pattern });
+        pending.paths.add(pathOf(pageUrl));
+        // Pages whose layouts all differ (per-page widgets, a heading-only variation) would use up maxPages
+        if (++pending.splits >= MAX_LAYOUT_SPLITS) {
+          layoutToConfirm.delete(known.pattern.pattern);
+        }
+      }
 
       pages.push({
         url: pageUrl,
-        urlPattern: fromPattern,
+        urlPattern: pattern.pattern,
         depth,
         skeleton,
       });
-
-      for (const link of skeleton.links) {
-        if (link.type === 'external') {
-          continue;
-        }
-        pageLinks.push({ fromPattern, href: link.url, linkText: link.text, type: link.type });
-        // Do not auto-GET action links (e.g. /logout, /items/5/delete, data-method="delete")
-        if (link.type !== 'action' && depth + 1 <= maxDepth) {
-          enqueue(link.url, depth + 1);
-        }
-      }
+      followLinks(skeleton, pattern.pattern, depth);
     }
 
     // Target patterns are resolved after the crawl: a pattern seen early (/docs/a) may have been
@@ -646,8 +754,12 @@ export class AlpsCrawler {
     const edges: SiteEdge[] = [];
     const seenEdgeKeys = new Set<string>();
     for (const link of pageLinks) {
-      const toPattern = urlClassifier.predict(redirects.get(link.href) ?? link.href).pattern.pattern;
-      const edgeKey = `${link.fromPattern}->${toPattern}|${link.type}`;
+      const target = toCrawlTarget(link.href) ?? link.href;
+      const resolved = redirects.get(target) ?? target;
+      const toPattern = patternOfAnalyzedUrl.get(resolved) ?? urlClassifier.predict(resolved).pattern.pattern;
+      // Navigation edges stay apart per link text; an action edge names its transition after the text
+      const textKey = link.type === 'navigation' ? `|${link.linkText ?? ''}` : '';
+      const edgeKey = `${link.fromPattern}->${toPattern}|${link.type}${textKey}`;
       if (seenEdgeKeys.has(edgeKey)) {
         continue;
       }
@@ -684,7 +796,9 @@ export class AlpsCrawler {
     // Rebuild a classifier seeded with discovered patterns for link compaction
     const classifier = new UrlPatternClassifier({ slugThreshold: options.slugThreshold });
     for (const page of discovery.pages) {
-      classifier.classify(page.url);
+      if (classifier.classify(page.url).pattern.pattern !== page.urlPattern) {
+        classifier.registerPath(page.url);
+      }
     }
 
     const failedUrls: FailedUrl[] = [...discovery.failedUrls];
@@ -797,6 +911,7 @@ export class AlpsCrawler {
       scopeHost: discovery.scopeHost,
       stats: {
         totalUrls: discovery.visitedUrls.length,
+        fetchedPages: discovery.stats.fetchedPages,
         uniquePatterns: discovery.pages.length,
         aiCallsMade: aiCallCount,
         tokensEstimated: Math.ceil(totalTokenChars / 4),

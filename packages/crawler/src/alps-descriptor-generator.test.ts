@@ -6,6 +6,7 @@ import {
   deriveStateIdFromPattern,
 } from './alps-descriptor-generator.js';
 import { DomSkeletonExtractor } from './dom-skeleton-extractor.js';
+import { UrlPatternClassifier } from './url-pattern-classifier.js';
 import { AlpsValidator } from '@alps-asd/app-state-diagram/validator/index.js';
 import { generateDot } from '@alps-asd/app-state-diagram/generator/dot-generator.js';
 
@@ -103,6 +104,114 @@ Hope this helps!
       expect(deriveStateIdFromPattern('/products')).toBe('Products');
       expect(deriveStateIdFromPattern('/products/{id}')).toBe('ProductDetail');
       expect(deriveStateIdFromPattern('/private/bookmark/lawyer')).toBe('PrivateBookmarkLawyer');
+      expect(deriveStateIdFromPattern('/about.html')).toBe('About');
+      expect(deriveStateIdFromPattern('/catalogue/{slug}')).toBe('CatalogueDetail');
+      expect(deriveStateIdFromPattern('/catalogue/page-{page_id}.html')).toBe('CataloguePageDetail');
+      expect(deriveStateIdFromPattern('/tokyo/a_{a_id}/l_{l_id}')).toBe('TokyoDetail');
+    });
+
+    it('drops a GET form that reloads its own page without inputs and keeps one that sends a query', () => {
+      const extractor = new DomSkeletonExtractor();
+      const build = (form: string) => buildHeuristicAlps(
+        [{ url: 'https://example.com/', urlPattern: '/', depth: 0, skeleton: extractor.extract(`<html><body>${form}</body></html>`, 'https://example.com/') }],
+        [],
+        { startUrl: 'https://example.com/' }
+      );
+
+      const basket = build('<form><button type="submit">Add to basket</button></form>');
+      expect(basket.alps.descriptor!.find(d => d.id === 'goHome')).toBeUndefined();
+
+      const search = build('<form><input name="q"><button type="submit">Search</button></form>');
+      expect(search.alps.descriptor!.find(d => d.id === 'goHome')).toMatchObject({
+        type: 'safe',
+        rt: '#Home',
+        descriptor: [{ href: '#q' }],
+      });
+
+      // On a page with a query, an empty GET form leads to the page without it
+      const results = 'https://example.com/?q=foo';
+      const clear = buildHeuristicAlps(
+        [{ url: results, urlPattern: '/', depth: 0, skeleton: extractor.extract('<form><button>Clear search</button></form>', results) }],
+        [],
+        { startUrl: 'https://example.com/' }
+      );
+      expect(clear.alps.descriptor!.find(d => d.id === 'goHome')).toMatchObject({ type: 'safe', rt: '#Home' });
+    });
+
+    it('keeps an empty GET form that leads to another page of the same pattern', () => {
+      const extractor = new DomSkeletonExtractor();
+      const url = 'https://example.com/products/123';
+      const classifier = new UrlPatternClassifier();
+      classifier.classify(url);
+      const alps = buildHeuristicAlps(
+        [{
+          url,
+          urlPattern: '/products/{id}',
+          depth: 0,
+          skeleton: extractor.extract('<html><body><form action="/products/456"><button type="submit">Next product</button></form></body></html>', url),
+        }],
+        [],
+        { startUrl: url, classifier }
+      );
+
+      expect(alps.alps.descriptor!.find(d => d.rt === '#ProductDetail')).toMatchObject({ type: 'safe' });
+    });
+
+    it('adds the form heading and submit text to a transition a link created first', () => {
+      const extractor = new DomSkeletonExtractor();
+      const url = 'https://example.com/';
+      const alps = buildHeuristicAlps(
+        [{
+          url,
+          urlPattern: '/',
+          depth: 0,
+          skeleton: extractor.extract(
+            '<html><body><a href="/search">Search</a><form action="/search"><input name="q"><button type="submit">Find</button></form></body></html>',
+            url
+          ),
+        }, {
+          url: 'https://example.com/search',
+          urlPattern: '/search',
+          depth: 1,
+          skeleton: extractor.extract('<html><body><h1>Results</h1></body></html>', 'https://example.com/search'),
+        }],
+        [{ fromPattern: '/', toPattern: '/search', href: 'https://example.com/search', linkText: 'Search', type: 'navigation' }],
+        { startUrl: url }
+      );
+
+      const doc = alps.alps.descriptor!.find(d => d.id === 'goSearch')?.doc;
+      expect(typeof doc === 'object' ? doc.value : doc).toContain('Submit button: "Find"');
+    });
+
+    it('leaves states and transitions unnamed and records what the site showed in doc', () => {
+      const extractor = new DomSkeletonExtractor();
+      const page = (url: string, pattern: string, html: string) => ({
+        url, urlPattern: pattern, depth: 0, skeleton: extractor.extract(html, url),
+      });
+      const alps = buildHeuristicAlps(
+        [
+          page('https://example.com/', '/', '<title>Quotes</title><h1>Quotes</h1><h3>Top "tags"</h3><h3>Top "tags"</h3><a href="/author/ada">(about)</a>'),
+          page('https://example.com/page/2/', '/page/{id}', '<title>Quotes</title><a href="/author/ada">Ada Lovelace</a>'),
+        ],
+        [
+          { fromPattern: '/', toPattern: '/author/{slug}', href: 'https://example.com/author/ada', linkText: '(about)', type: 'navigation' },
+          { fromPattern: '/page/{id}', toPattern: '/author/{slug}', href: 'https://example.com/author/ada', linkText: 'Ada Lovelace', type: 'navigation' },
+        ],
+        { startUrl: 'https://example.com/' }
+      );
+      const byId = (id: string) => alps.alps.descriptor!.find(d => d.id === id);
+
+      // "Quotes" is on both pages, so only the h3 tells the home page apart
+      expect(byId('Home')).toMatchObject({
+        doc: { value: 'Page state for /. Sample URL: https://example.com/. Headings: "Top \\"tags\\""' },
+      });
+      expect(byId('Home')).not.toHaveProperty('title');
+      expect(byId('goAuthorDetail')).toEqual({
+        id: 'goAuthorDetail',
+        type: 'safe',
+        rt: '#AuthorDetail',
+        doc: { value: 'Navigate to AuthorDetail (/author/{slug}). Link text: "(about)", "Ada Lovelace"' },
+      });
     });
 
     it('builds a valid ALPS document with linked states and zero UnknownState edges', () => {
