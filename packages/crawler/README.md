@@ -142,7 +142,7 @@ A custom `fetchHtml` replaces the default fetcher, so its checks (private networ
 Before the first page, the crawler reads `/robots.txt` of the host it crawls (RFC 9309), with the built-in fetcher and no cookies, also when `fetchHtml` is replaced:
 
 - A disallowed page is not fetched; it is reported in `failedUrls` as `Disallowed by robots.txt`. A disallowed `startUrl` rejects the crawl.
-- `Crawl-delay` is waited between fetches when it is longer than `delayMs`. A wait that would outlast `maxDurationMs` ends the crawl, and the URL stays in `frontierQueue` for a resumed crawl.
+- `Crawl-delay` is waited between fetches when it is longer than `delayMs`. A wait that would outlast `maxDurationMs` ends the crawl, and the URL stays in `frontierQueue` for a resumed crawl. The first request of a resumed crawl does not wait: let the delay pass before resuming. A resumed crawl does not check `startUrl` again.
 - A missing robots.txt (4xx) allows everything. A 5xx or a network error means nothing may be crawled there: for the host of `startUrl` it rejects the crawl, and for a host reached later (through a redirect) its URLs are reported in `failedUrls`.
 - A crawl of a private host (a dev server, an intranet) needs `allowPrivateNetwork: true` for robots.txt, even with a `fetchHtml` that reaches the host itself. Where the built-in fetcher cannot reach the site at all, set `respectRobotsTxt: false`.
 - A response redirected to a disallowed page is dropped and reported in `failedUrls`; the request has been sent by then.

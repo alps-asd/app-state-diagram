@@ -668,7 +668,9 @@ export class AlpsCrawler {
     }
 
     const crawlStartTime = Date.now();
-    if (!(await robotsFor(normalizedStart)).isAllowed(pathAndQuery(normalizedStart))) {
+    // A resumed crawl does not request startUrl again; its frontier URLs are checked one by one
+    const resuming = (resumeState?.frontierQueue?.length ?? 0) > 0;
+    if (!resuming && !(await robotsFor(normalizedStart)).isAllowed(pathAndQuery(normalizedStart))) {
       throw new Error(`robots.txt disallows ${normalizedStart}`);
     }
 
@@ -763,16 +765,15 @@ export class AlpsCrawler {
         continue;
       }
       const waitMs = Math.max(delayMs, robots.crawlDelayMs ?? 0);
-      if (fetchAttempts > 0) {
-        if (outlastsBudget(waitMs)) {
-          // The delay, or the robots.txt fetch before it, used the time left: the URL is left for a resumed crawl
-          visitedUrls.delete(url);
-          frontierQueue.unshift(entry);
-          break;
-        }
-        if (waitMs > 0) {
-          await sleep(waitMs);
-        }
+      const pendingWaitMs = fetchAttempts > 0 ? waitMs : 0;
+      if (outlastsBudget(pendingWaitMs)) {
+        // The delay, or the robots.txt fetch before it, used the time left: the URL is left for a resumed crawl
+        visitedUrls.delete(url);
+        frontierQueue.unshift(entry);
+        break;
+      }
+      if (pendingWaitMs > 0) {
+        await sleep(pendingWaitMs);
       }
 
       let fetched: FetchedPage;
@@ -833,9 +834,15 @@ export class AlpsCrawler {
             rules => (rules.isAllowed(pathAndQuery(landed)) ? null : `Redirected to a page robots.txt disallows: ${landed}`),
             () => `Redirected to ${landed}, whose robots.txt is unreachable`
           );
+          if (refusal) {
+            // Only a refused redirectTarget is settled; one allowed after a refused raw URL may still be fetched
+            if (landed === redirectTarget) {
+              visitedUrls.add(redirectTarget);
+            }
+            break;
+          }
         }
         if (refusal) {
-          visitedUrls.add(redirectTarget);
           failedUrls.push({ url, stage: 'fetch', error: refusal });
           continue;
         }

@@ -1197,6 +1197,35 @@ describe('robots.txt', () => {
     ]);
   });
 
+  it('still fetches an allowed page after a response from its raw form was refused', async () => {
+    robots = { status: 200, body: 'User-agent: *\nDisallow: //private/\n' };
+    const fetched: string[] = [];
+
+    await crawl({
+      resumeState: {
+        visitedUrls: [`${origin}/`],
+        frontierQueue: [{ url: `${origin}/old`, depth: 1 }, { url: `${origin}/private/secret`, depth: 1 }],
+        scopeHost: '127.0.0.1',
+      },
+      fetchHtml: async url => {
+        fetched.push(new URL(url).pathname);
+        return url.endsWith('/old') ? { html: '<h1>moved</h1>', url: `${origin}//private/secret` } : '<h1>secret</h1>';
+      },
+    });
+
+    expect(fetched).toEqual(['/old', '/private/secret']);
+  });
+
+  it('resumes without checking startUrl again', async () => {
+    robots = { status: 200, body: 'User-agent: *\nDisallow: /$\n' };
+
+    const discovery = await crawl({
+      resumeState: { visitedUrls: [`${origin}/`], frontierQueue: [{ url: `${origin}/a`, depth: 1 }], scopeHost: '127.0.0.1' },
+    });
+
+    expect(discovery.pages.map(p => p.urlPattern)).toEqual(['/a']);
+  });
+
   it('drops a response redirected to a page that robots.txt disallows', async () => {
     robots = { status: 200, body: 'User-agent: *\nDisallow: /private/\n' };
 
