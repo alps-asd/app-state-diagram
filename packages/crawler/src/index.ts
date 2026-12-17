@@ -59,6 +59,7 @@ import {
 } from './url-pattern-classifier.js';
 import { DomSkeletonExtractor, DomSkeleton } from './dom-skeleton-extractor.js';
 import { isSameLayout, pageLayout } from './page-layout.js';
+import { RobotsRules, allowAllRobotsRules, parseRobotsTxt, robotsProductToken } from './robots-txt.js';
 import {
   PageDescriptors,
   buildHeuristicAlps,
@@ -102,8 +103,18 @@ export interface DiscoverOptions {
    * Return a `FetchedPage` when the fetcher follows redirects, so links resolve against the final URL.
    */
   fetchHtml?: (url: string) => Promise<string | FetchedPage>;
-  /** Polite delay in milliseconds between HTTP fetches (default: 0) */
+  /** Polite delay in milliseconds between HTTP fetches; a longer robots.txt Crawl-delay wins (default: 0) */
   delayMs?: number;
+  /**
+   * Obey the robots.txt of the crawled host, also with a custom `fetchHtml` (default: true).
+   * robots.txt itself is fetched with the built-in fetcher, without cookies.
+   */
+  respectRobotsTxt?: boolean;
+  /**
+   * User-Agent sent by the built-in fetcher; its product token (the part before `/`) picks the robots.txt group
+   * (default: `alps-asd-crawler/0.1.0 (+https://github.com/alps-asd/app-state-diagram)`)
+   */
+  userAgent?: string;
   /** Timeout in milliseconds for defaultFetchHtml (default: 15000) */
   timeoutMs?: number;
   /** Overall crawl time budget in milliseconds (default: 60000) */
@@ -209,7 +220,10 @@ export interface CrawlResult {
 
 const STATIC_ASSET_EXT_RE = /\.(?:png|jpe?g|gif|svg|webp|ico|bmp|avif|css|m?js|map|pdf|zip|tar|gz|tgz|rar|7z|mp3|mp4|webm|ogg|wav|woff2?|ttf|eot|otf|xml|json|csv|txt)$/i;
 const MAX_HTML_BYTES = 5 * 1024 * 1024;
+/** RFC 9309 asks crawlers to parse at least 500 KiB */
+const MAX_ROBOTS_TXT_BYTES = 500 * 1024;
 const MAX_REDIRECTS = 5;
+const DEFAULT_USER_AGENT = 'alps-asd-crawler/0.1.0 (+https://github.com/alps-asd/app-state-diagram)';
 /** Pages of one {slug} pattern analyzed apart for their layouts, before the rest count as the pattern */
 const MAX_LAYOUT_SPLITS = 3;
 const PERCENT_ESCAPE_RE = /%[0-9a-f]{2}/gi;
@@ -349,6 +363,56 @@ export function decodeHtmlBuffer(bytes: Uint8Array, contentType = ''): string {
   return new TextDecoder('utf-8').decode(bytes);
 }
 
+interface SafeFetchOptions {
+  allowPrivateNetwork: boolean;
+  userAgent: string;
+  accept: string;
+  signal: AbortSignal;
+}
+
+/**
+ * Follows redirects itself so every hop passes the SSRF check and none leaves HTTPS.
+ * Resolves to the first response that is not a redirect, with the URL it came from.
+ */
+async function fetchFollowingSafeRedirects(
+  url: string,
+  options: SafeFetchOptions
+): Promise<{ response: Response; url: string }> {
+  let currentUrl = url;
+  for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
+    await assertSafeFetchTarget(currentUrl, options.allowPrivateNetwork);
+    const response = await fetch(currentUrl, {
+      signal: options.signal,
+      redirect: 'manual',
+      headers: { 'User-Agent': options.userAgent, Accept: options.accept },
+    });
+
+    if (response.status < 300 || response.status >= 400) {
+      return { response, url: response.url || currentUrl };
+    }
+    const location = response.headers.get('location');
+    if (!location) {
+      throw new Error(`HTTP ${response.status} redirect without Location header`);
+    }
+    if (redirects === MAX_REDIRECTS) {
+      throw new Error(`Too many redirects (>${MAX_REDIRECTS})`);
+    }
+    await response.body?.cancel();
+    const nextUrl = new URL(location, currentUrl);
+    const previousUrl = new URL(currentUrl);
+    if (nextUrl.protocol === 'http:' && previousUrl.protocol === 'https:') {
+      // Same-host redirects keep HTTPS, as a browser with HSTS would
+      const downgraded = nextUrl.href;
+      nextUrl.protocol = 'https:';
+      if (nextUrl.host !== previousUrl.host || nextUrl.href === previousUrl.href) {
+        throw new Error(`Redirect downgrades HTTPS to HTTP: ${downgraded}`);
+      }
+    }
+    currentUrl = nextUrl.href;
+  }
+  throw new Error(`Too many redirects (>${MAX_REDIRECTS})`);
+}
+
 /**
  * Default HTML fetcher using Node 20+ built-in fetch with SSRF validation on every redirect hop,
  * timeout, HTML Content-Type validation, charset decoding, and a 5 MB body limit.
@@ -356,69 +420,73 @@ export function decodeHtmlBuffer(bytes: Uint8Array, contentType = ''): string {
 export async function defaultFetchHtml(
   url: string,
   timeoutMs = 15000,
-  options: { allowPrivateNetwork?: boolean } = {}
+  options: { allowPrivateNetwork?: boolean; userAgent?: string } = {}
 ): Promise<FetchedPage> {
-  const allowPrivateNetwork = options.allowPrivateNetwork ?? false;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    let currentUrl = url;
-    for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
-      await assertSafeFetchTarget(currentUrl, allowPrivateNetwork);
-      const response = await fetch(currentUrl, {
-        signal: controller.signal,
-        redirect: 'manual',
-        headers: {
-          'User-Agent': '@alps-asd/crawler/0.1.0 (+https://github.com/alps-asd/app-state-diagram)',
-          Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
-        },
-      });
-
-      if (response.status >= 300 && response.status < 400) {
-        const location = response.headers.get('location');
-        if (!location) {
-          throw new Error(`HTTP ${response.status} redirect without Location header`);
-        }
-        if (redirects === MAX_REDIRECTS) {
-          throw new Error(`Too many redirects (>${MAX_REDIRECTS})`);
-        }
-        await response.body?.cancel();
-        const nextUrl = new URL(location, currentUrl);
-        const previousUrl = new URL(currentUrl);
-        if (nextUrl.protocol === 'http:' && previousUrl.protocol === 'https:') {
-          // Same-host redirects keep HTTPS, as a browser with HSTS would
-          const downgraded = nextUrl.href;
-          nextUrl.protocol = 'https:';
-          if (nextUrl.host !== previousUrl.host || nextUrl.href === previousUrl.href) {
-            throw new Error(`Redirect downgrades HTTPS to HTTP: ${downgraded}`);
-          }
-        }
-        currentUrl = nextUrl.href;
-        continue;
-      }
-
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status} ${response.statusText}`);
-      }
-      const contentType = response.headers.get('content-type') || '';
-      if (contentType && !/text\/html|application\/xhtml\+xml/i.test(contentType)) {
-        throw new Error(`Unsupported Content-Type: ${contentType}`);
-      }
-      const contentLength = Number(response.headers.get('content-length'));
-      if (Number.isFinite(contentLength) && contentLength > MAX_HTML_BYTES) {
-        await response.body?.cancel();
-        throw new Error(`Response body exceeds ${MAX_HTML_BYTES} bytes`);
-      }
-      const bytes = await readBytesWithLimit(response, MAX_HTML_BYTES);
-      return { html: decodeHtmlBuffer(bytes, contentType), url: response.url || currentUrl };
+    const { response, url: finalUrl } = await fetchFollowingSafeRedirects(url, {
+      allowPrivateNetwork: options.allowPrivateNetwork ?? false,
+      userAgent: options.userAgent ?? DEFAULT_USER_AGENT,
+      accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} ${response.statusText}`);
     }
-    throw new Error(`Too many redirects (>${MAX_REDIRECTS})`);
+    const contentType = response.headers.get('content-type') || '';
+    if (contentType && !/text\/html|application\/xhtml\+xml/i.test(contentType)) {
+      throw new Error(`Unsupported Content-Type: ${contentType}`);
+    }
+    const contentLength = Number(response.headers.get('content-length'));
+    if (Number.isFinite(contentLength) && contentLength > MAX_HTML_BYTES) {
+      await response.body?.cancel();
+      throw new Error(`Response body exceeds ${MAX_HTML_BYTES} bytes`);
+    }
+    const bytes = await readBytesWithLimit(response, MAX_HTML_BYTES);
+    return { html: decodeHtmlBuffer(bytes, contentType), url: finalUrl };
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function readBytesWithLimit(response: Response, maxBytes: number): Promise<Uint8Array> {
+/**
+ * robots.txt of an origin per RFC 9309: a 4xx means no rules (null); a 5xx or a network error
+ * means the site is unreachable and throws, since nothing may be crawled then.
+ */
+async function fetchRobotsTxt(
+  origin: string,
+  timeoutMs: number,
+  options: { allowPrivateNetwork: boolean; userAgent: string }
+): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const { response } = await fetchFollowingSafeRedirects(`${origin}/robots.txt`, {
+      ...options,
+      accept: 'text/plain,*/*;q=0.1',
+      signal: controller.signal,
+    });
+    if (response.status >= 400 && response.status < 500) {
+      await response.body?.cancel();
+      return null;
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`HTTP ${response.status} ${response.statusText}`);
+    }
+    const bytes = await readBytesWithLimit(response, MAX_ROBOTS_TXT_BYTES, { truncate: true });
+    return new TextDecoder('utf-8').decode(bytes);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function readBytesWithLimit(
+  response: Response,
+  maxBytes: number,
+  options: { truncate?: boolean } = {}
+): Promise<Uint8Array> {
   if (!response.body) {
     return new Uint8Array(0);
   }
@@ -433,7 +501,12 @@ async function readBytesWithLimit(response: Response, maxBytes: number): Promise
     received += value.byteLength;
     if (received > maxBytes) {
       await reader.cancel();
-      throw new Error(`Response body exceeds ${maxBytes} bytes`);
+      if (!options.truncate) {
+        throw new Error(`Response body exceeds ${maxBytes} bytes`);
+      }
+      chunks.push(value.subarray(0, value.byteLength - (received - maxBytes)));
+      received = maxBytes;
+      break;
     }
     chunks.push(value);
   }
@@ -479,12 +552,42 @@ export class AlpsCrawler {
       maxDurationMs = 60000,
       allowPrivateNetwork = false,
       delayMs = 0,
+      respectRobotsTxt = true,
+      userAgent = DEFAULT_USER_AGENT,
       slugThreshold,
       resumeState,
       onProgress,
     } = options;
 
-    const fetchHtml = options.fetchHtml ?? ((url: string) => defaultFetchHtml(url, timeoutMs, { allowPrivateNetwork }));
+    const fetchHtml = options.fetchHtml
+      ?? ((url: string) => defaultFetchHtml(url, timeoutMs, { allowPrivateNetwork, userAgent }));
+    const robotsByOrigin = new Map<string, Promise<RobotsRules>>();
+    /** Rules for the URL's origin, fetched once; rejects while the origin's robots.txt is unreachable */
+    const robotsFor = (pageUrl: string): Promise<RobotsRules> => {
+      if (!respectRobotsTxt) {
+        return Promise.resolve(allowAllRobotsRules());
+      }
+      const origin = new URL(pageUrl).origin;
+      let rules = robotsByOrigin.get(origin);
+      if (!rules) {
+        rules = fetchRobotsTxt(origin, timeoutMs, { allowPrivateNetwork, userAgent }).then(
+          text => (text === null ? allowAllRobotsRules() : parseRobotsTxt(text, robotsProductToken(userAgent))),
+          error => {
+            throw new Error(
+              `robots.txt of ${origin} is unreachable: ${errorMessage(error)}. It is fetched with the built-in fetcher `
+                + 'even with fetchHtml: pass allowPrivateNetwork: true for a private host, or respectRobotsTxt: false '
+                + 'to crawl without robots.txt'
+            );
+          }
+        );
+        robotsByOrigin.set(origin, rules);
+      }
+      return rules;
+    };
+    const pathAndQuery = (pageUrl: string) => {
+      const parsed = new URL(pageUrl);
+      return parsed.pathname + parsed.search;
+    };
     const compiledExcludes = excludePatterns.map(compileExcludePattern);
     const urlClassifier = new UrlPatternClassifier({ slugThreshold });
 
@@ -506,6 +609,8 @@ export class AlpsCrawler {
     const frontierQueue: FrontierEntry[] = [];
 
     const fetchPage = async (target: string): Promise<FetchedPage> => {
+      // A failed request is still a request: the next one waits as after a success
+      fetchAttempts++;
       const response = await fetchHtml(target);
       fetchedPages++;
       return typeof response === 'string' ? { html: response, url: target } : response;
@@ -562,12 +667,20 @@ export class AlpsCrawler {
       enqueue(normalizedStart, 0);
     }
 
+    const crawlStartTime = Date.now();
+    // A resumed crawl does not request startUrl again; its frontier URLs are checked one by one
+    const resuming = (resumeState?.frontierQueue?.length ?? 0) > 0;
+    if (!resuming && !(await robotsFor(normalizedStart)).isAllowed(pathAndQuery(normalizedStart))) {
+      throw new Error(`robots.txt disallows ${normalizedStart}`);
+    }
+
     const pages: DiscoveredPage[] = [];
     const pageLinks: Array<Omit<SiteEdge, 'toPattern'>> = [];
     const redirects = new Map<string, string>();
     const failedUrls: FailedUrl[] = [];
     let fetchedPages = 0;
-    const crawlStartTime = Date.now();
+    let fetchAttempts = 0;
+    const outlastsBudget = (waitMs: number) => Date.now() - crawlStartTime + waitMs >= maxDurationMs;
     /**
      * Layout of the first page of each {slug} pattern, until a second page confirms the pattern.
      * A {slug} is a guess from the URL alone: /about/%E4%BC%9A%E7%A4%BE and /about/%E6%B2%BF%E9%9D%A9
@@ -640,8 +753,27 @@ export class AlpsCrawler {
         status: 'analyzing',
       });
 
-      if (delayMs > 0 && fetchedPages > 0) {
-        await sleep(delayMs);
+      let robots: RobotsRules;
+      try {
+        robots = await robotsFor(url);
+      } catch (error) {
+        failedUrls.push({ url, stage: 'fetch', error: errorMessage(error) });
+        continue;
+      }
+      if (!robots.isAllowed(pathAndQuery(url))) {
+        failedUrls.push({ url, stage: 'fetch', error: 'Disallowed by robots.txt' });
+        continue;
+      }
+      const waitMs = Math.max(delayMs, robots.crawlDelayMs ?? 0);
+      const pendingWaitMs = fetchAttempts > 0 ? waitMs : 0;
+      if (outlastsBudget(pendingWaitMs)) {
+        // The delay, or the robots.txt fetch before it, used the time left: the URL is left for a resumed crawl
+        visitedUrls.delete(url);
+        frontierQueue.unshift(entry);
+        break;
+      }
+      if (pendingWaitMs > 0) {
+        await sleep(pendingWaitMs);
       }
 
       let fetched: FetchedPage;
@@ -656,15 +788,22 @@ export class AlpsCrawler {
           if (!needsFetch(upgraded, urlClassifier.predict(upgraded))) {
             // Its pattern is analyzed already: record the response as a redirect to the HTTPS URL
             fetched = { ...fetched, url: upgraded };
-          } else if (fetchedPages >= maxPages) {
-            // The HTTPS URL is left for a resumed crawl, which skips visited URLs (a failed fetch is one)
-            redirects.set(url, upgraded);
-            visitedUrls.delete(upgraded);
-            frontierQueue.unshift({ url: upgraded, depth });
-            break;
           } else {
-            if (delayMs > 0) {
-              await sleep(delayMs);
+            // The HTTPS URL may be on another origin (the default port) with rules of its own
+            const upgradedRobots = await robotsFor(upgraded);
+            const upgradeWaitMs = Math.max(delayMs, upgradedRobots.crawlDelayMs ?? 0);
+            if (fetchedPages >= maxPages || outlastsBudget(upgradeWaitMs)) {
+              // The HTTPS URL is left for a resumed crawl, which skips visited URLs (a failed fetch is one)
+              redirects.set(url, upgraded);
+              visitedUrls.delete(upgraded);
+              frontierQueue.unshift({ url: upgraded, depth });
+              break;
+            }
+            if (!upgradedRobots.isAllowed(pathAndQuery(upgraded))) {
+              throw new Error(`Redirected to HTTP, and robots.txt disallows the HTTPS URL: ${upgraded}`);
+            }
+            if (upgradeWaitMs > 0) {
+              await sleep(upgradeWaitMs);
             }
             fetched = await fetchPage(upgraded);
             if (isHttp(fetched.url)) {
@@ -685,6 +824,26 @@ export class AlpsCrawler {
         const redirectTarget = toCrawlTarget(fetched.url);
         if (!redirectTarget) {
           failedUrls.push({ url, stage: 'fetch', error: `Redirected outside the crawl scope: ${fetched.url}` });
+          continue;
+        }
+        // Both the URL the response came from and the URL it is recorded under: normalizing merges
+        // `//private/` into `/private/`. An unreachable robots.txt disallows everything.
+        let refusal: string | null = null;
+        for (const landed of new Set([fetched.url, redirectTarget])) {
+          refusal ??= await robotsFor(landed).then(
+            rules => (rules.isAllowed(pathAndQuery(landed)) ? null : `Redirected to a page robots.txt disallows: ${landed}`),
+            () => `Redirected to ${landed}, whose robots.txt is unreachable`
+          );
+          if (refusal) {
+            // Only a refused redirectTarget is settled; one allowed after a refused raw URL may still be fetched
+            if (landed === redirectTarget) {
+              visitedUrls.add(redirectTarget);
+            }
+            break;
+          }
+        }
+        if (refusal) {
+          failedUrls.push({ url, stage: 'fetch', error: refusal });
           continue;
         }
         if (redirectTarget !== url) {
