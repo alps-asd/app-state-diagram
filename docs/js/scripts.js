@@ -15,6 +15,9 @@ class AlpsEditor {
         const hasApi = (typeof window.ALPSEDITOR_HAS_API === 'boolean') ? window.ALPSEDITOR_HAS_API : false;
         this.isStaticMode = !hasApi || this.isLocalMode;
         this.initialUrlState = this.readSharedUrlState();
+        this.viewMode = this.initialUrlState.view;
+        this.isProfileValid = false;
+        this.saveButton = null;
         // Ensure static/local environments use client-side diagramming before first preview
         if (this.isLocalMode || this.isStaticMode) {
             this.adapterManager.setAdapter('alps2dot');
@@ -59,6 +62,7 @@ class AlpsEditor {
 
     async init() {
         document.addEventListener('DOMContentLoaded', async () => {
+            this.setupEditMode();
             this.editor = ace.edit("editor");
             this.editor.setTheme("ace/theme/github");
             this.configureAceEditor();
@@ -308,8 +312,13 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
         document.addEventListener('keydown', (event) => {
             if ((event.ctrlKey || event.metaKey) && event.key === 's') {
                 event.preventDefault();
-                // Ctrl+S saves Profile (ALPS source)
-                document.getElementById('downloadProfile')?.click();
+                if (this.saveButton) {
+                    // asd --edit: Ctrl+S saves to the file, never downloads
+                    if (!this.saveButton.disabled) this.saveProfile();
+                } else {
+                    // Ctrl+S saves Profile (ALPS source)
+                    document.getElementById('downloadProfile')?.click();
+                }
             }
             // F8 toggles Preview mode on/off (returns to previous mode)
             if (event.key === 'F8') {
@@ -587,6 +596,8 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
     }
 
     applyViewMode(mode) {
+        this.viewMode = mode;
+        this.updateSaveButton();
         const iframe = document.getElementById('preview-frame');
         const editorContainer = document.getElementById('editor-container');
 
@@ -743,6 +754,8 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
     }
 
     updateValidationMark(isValid) {
+        this.isProfileValid = isValid;
+        this.updateSaveButton();
         const downloadBtn = document.getElementById('downloadBtn');
         if (downloadBtn) {
             if (isValid) {
@@ -805,6 +818,69 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
             this.downloadFile(content, filename, mimeType);
             this.closeDownloadMenu();
         });
+    }
+
+    // asd --edit serves the editor with window.ALPS_EDIT; Save writes the profile back to the file.
+    setupEditMode() {
+        if (!window.ALPS_EDIT) return;
+        // The token is in a cookie now; keep it out of the address bar and of Share URLs.
+        const url = new URL(window.location.href);
+        url.searchParams.delete('token');
+        window.history.replaceState(null, '', url.toString());
+
+        this.editVersion = window.ALPS_EDIT.version;
+        this.saveTitle = 'Save to the file (Ctrl/Cmd+S)';
+        this.saveButton = document.createElement('button');
+        this.saveButton.id = 'saveButton';
+        this.saveButton.textContent = 'Save';
+        this.saveButton.addEventListener('click', () => this.saveProfile());
+        document.getElementById('shareUrlButton').after(this.saveButton);
+        this.updateSaveButton();
+    }
+
+    updateSaveButton() {
+        const button = this.saveButton;
+        if (!button || this.isSaving) return;
+        const isPreview = this.viewMode === 'preview';
+        button.disabled = isPreview || !this.isProfileValid;
+        if (isPreview) {
+            button.title = 'Leave Preview to edit and save (F8)';
+        } else {
+            button.title = this.isProfileValid ? this.saveTitle : 'Fix the errors to save';
+        }
+    }
+
+    async saveProfile() {
+        const button = this.saveButton;
+        const showResult = (text) => {
+            clearTimeout(this.saveResultTimer);
+            button.textContent = text;
+            this.saveResultTimer = setTimeout(() => { button.textContent = 'Save'; }, 1500);
+        };
+        this.isSaving = true;
+        button.disabled = true;
+        try {
+            const response = await fetch('/profile', {
+                method: 'PUT',
+                headers: { 'X-Alps-Base': this.editVersion },
+                body: this.editor.getValue()
+            });
+            const data = await response.json();
+            if (!response.ok) {
+                showResult('Not saved');
+                alert(data.error);
+                return;
+            }
+            this.editVersion = data.version;
+            this.saveTitle = `Saved at ${new Date().toLocaleTimeString()} (Ctrl/Cmd+S)`;
+            showResult('Saved ✓');
+        } catch (error) {
+            showResult('Not saved');
+            alert(error.message);
+        } finally {
+            this.isSaving = false;
+            this.updateSaveButton();
+        }
     }
 
     setupShareUrlButton() {
