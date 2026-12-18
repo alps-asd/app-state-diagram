@@ -9,10 +9,13 @@ import { parseAlpsAuto, AlpsDocument, AlpsDescriptor } from '../parser/alps-pars
 export class FileResolver {
   private cache: Map<string, AlpsDocument>;
   private basePath: string;
+  private signal?: AbortSignal;
 
-  constructor(basePath: string) {
+  /** `signal` aborts HTTP references still loading; resolve() then rejects instead of leaving them unresolved. */
+  constructor(basePath: string, signal?: AbortSignal) {
     this.cache = new Map();
     this.basePath = basePath;
+    this.signal = signal;
   }
 
   /**
@@ -72,6 +75,7 @@ export class FileResolver {
 
       return null;
     } catch (error) {
+      if (this.signal?.aborted) throw error;
       console.warn(`Failed to resolve external reference: ${href}`, error);
       return null;
     }
@@ -116,7 +120,7 @@ export class FileResolver {
   }
 
   private async fetchUrl(url: string): Promise<string> {
-    const response = await fetch(url);
+    const response = await fetch(url, { signal: this.signal });
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}: ${response.statusText}`);
     }

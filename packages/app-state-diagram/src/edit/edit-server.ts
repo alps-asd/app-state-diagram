@@ -190,21 +190,24 @@ export async function startEditServer(options: EditServerOptions): Promise<EditS
   }
 
   /**
-   * Writes the page for `content` to `output`. Past the deadline it gives up: the page is not
-   * written, even when the generation finishes later. The next one starts once it has settled.
+   * Writes the page for `content` to `output`. Past the deadline it gives up: remote references
+   * still loading are aborted, and the page is not written, even when it is done later.
    */
   async function generatePage(target: string, content: string): Promise<void> {
     const timeoutMs = options.htmlTimeoutMs ?? 30_000;
-    let gaveUp = false;
+    const deadline = new AbortController();
     const timer = setTimeout(() => {
-      gaveUp = true;
+      deadline.abort();
       console.error(`Gave up regenerating ${target} after ${timeoutMs / 1000} s; save again to retry.`);
     }, timeoutMs);
     try {
-      const html = await generateHtmlDocument(content, path.dirname(path.resolve(profile)), options.html);
-      if (!gaveUp) fs.writeFileSync(target, html);
+      const basePath = path.dirname(path.resolve(profile));
+      const html = await generateHtmlDocument(content, basePath, options.html, deadline.signal);
+      if (!deadline.signal.aborted) fs.writeFileSync(target, html);
     } catch (error) {
-      if (!gaveUp) console.error(`Could not regenerate ${target}: ${(error as Error).message}`);
+      // Not instanceof: errors from Node's own modules can come from another realm
+      const reason = String((error as Error | null)?.message ?? error);
+      if (!deadline.signal.aborted) console.error(`Could not regenerate ${target}: ${reason}`);
     } finally {
       clearTimeout(timer);
     }
@@ -216,12 +219,15 @@ export async function startEditServer(options: EditServerOptions): Promise<EditS
     if (generating) return;
     generating = true;
     pages = (async () => {
-      while (nextPage !== null) {
-        const latest = nextPage;
-        nextPage = null;
-        await generatePage(output, latest);
+      try {
+        while (nextPage !== null) {
+          const latest = nextPage;
+          nextPage = null;
+          await generatePage(output, latest);
+        }
+      } finally {
+        generating = false;
       }
-      generating = false;
     })();
   }
 

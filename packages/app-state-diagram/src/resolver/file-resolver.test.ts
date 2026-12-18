@@ -81,6 +81,24 @@ describe('FileResolver', () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
+  it('stops loading http(s) references when its signal aborts, and rejects', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    // A server that never answers: only the signal ends the request
+    jest.spyOn(globalThis, 'fetch').mockImplementation(
+      (_url, init) =>
+        new Promise((_resolve, reject) => init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason)))
+    );
+    const controller = new AbortController();
+    const resolving = new FileResolver(dir, controller.signal).resolve({
+      alps: { descriptor: [{ id: 'goCart', href: 'https://example.com/ext.json#shared' }] },
+    });
+
+    controller.abort();
+
+    await expect(resolving).rejects.toThrow('aborted');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('gives a document without descriptors an empty list', async () => {
     expect(await new FileResolver(dir).resolve({ alps: { title: 'Empty' } })).toEqual({
       alps: { title: 'Empty', descriptor: [] },

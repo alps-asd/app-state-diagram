@@ -474,16 +474,61 @@ describe('edit server', () => {
         expect(error).not.toHaveBeenCalled();
       });
 
+      it('aborts a remote href that never answers, and goes on with the next page', async () => {
+        await server.close();
+        await start({ output: output(), htmlTimeoutMs: 100 });
+        let gaveUp: () => void;
+        const givenUp = new Promise<void>((resolve) => {
+          gaveUp = resolve;
+        });
+        error.mockImplementation(() => gaveUp());
+        const slow = slowProfile('Slow');
+
+        expect((await put(slow)).status).toBe(200);
+        await givenUp;
+        // The remote never answers; the page chain is free again once the deadline aborted it
+        await server.idle();
+        expect(fs.existsSync(output())).toBe(false);
+        expect((await put(profileWithTitle('Next'), { 'X-Alps-Base': sha1(slow) })).status).toBe(200);
+        await server.idle();
+
+        expect(fs.readFileSync(output(), 'utf-8')).toContain('Next');
+        expect(error.mock.calls).toEqual([[`Gave up regenerating ${output()} after 0.1 s; save again to retry.`]]);
+      });
+
+      it('goes on with the next page after a generation fails with something not an Error', async () => {
+        // On the module object itself: edit-server reads the export from it on every call.
+        const htmlDocument = require('../generator/html-document') as typeof HtmlDocument;
+        const failOnce = jest.spyOn(htmlDocument, 'generateHtmlDocument').mockRejectedValueOnce(null);
+        await server.close();
+        await start({ output: output() });
+        const first = profileWithTitle('First');
+        try {
+          expect((await put(first)).status).toBe(200);
+          await server.idle();
+          expect((await put(profileWithTitle('Second'), { 'X-Alps-Base': sha1(first) })).status).toBe(200);
+          await server.idle();
+        } finally {
+          failOnce.mockRestore();
+        }
+
+        expect(error.mock.calls).toEqual([[`Could not regenerate ${output()}: null`]]);
+        expect(fs.readFileSync(output(), 'utf-8')).toContain('Second');
+      });
+
       it.each([['done'], ['failed']])('writes and reports nothing of a page it gave up on, %s later', async (outcome) => {
-        // The resolver turns a failed fetch into an unresolved href, so the failure comes from here.
+        // A generation that does not stop at the deadline; the resolver would turn a failed fetch
+        // into an unresolved href, so the failure comes from here.
         // On the module object itself: edit-server reads the export from it on every call.
         const htmlDocument = require('../generator/html-document') as typeof HtmlDocument;
         const generate = htmlDocument.generateHtmlDocument;
-        const failLater = jest.spyOn(htmlDocument, 'generateHtmlDocument').mockImplementation(async (...args) => {
-          const html = await generate(...args);
-          if (outcome === 'failed') throw new Error('broken page');
-          return html;
-        });
+        const failLater = jest
+          .spyOn(htmlDocument, 'generateHtmlDocument')
+          .mockImplementation(async (content, basePath, htmlOptions) => {
+            const html = await generate(content, basePath, htmlOptions);
+            if (outcome === 'failed') throw new Error('broken page');
+            return html;
+          });
         await server.close();
         await start({ output: output(), htmlTimeoutMs: 100 });
         let gaveUp: () => void;
