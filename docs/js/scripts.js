@@ -564,7 +564,8 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
             url.searchParams.delete('size');
         }
 
-        if (state.profile) {
+        // asd --edit keeps no profile in the URL, whatever a message from the preview says
+        if (state.profile && !window.ALPS_EDIT) {
             const hashParams = new URLSearchParams();
             hashParams.set('profile', state.profile);
             if (state.hash) {
@@ -1387,6 +1388,8 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
             // Validate origin for defense-in-depth security (skip for local/blob URLs)
             const isLocalOrBlob = this.isLocalMode || event.origin === 'null';
             if (!isLocalOrBlob && event.origin !== window.location.origin) return;
+            // Only the preview talks to the editor; an opaque origin alone could be any frame or window
+            if (event.source !== document.getElementById('preview-frame')?.contentWindow) return;
 
             if (event.data && event.data.type === 'diagramStateChanged') {
                 this.replaceSharedUrlState(event.data.state || {});
