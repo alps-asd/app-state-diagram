@@ -251,7 +251,10 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
 
             // Use shared URL content first, then pre-loaded content if available (from CLI output)
             const sharedProfile = await this.loadProfileFromFragment();
-            const initialContent = sharedProfile !== null ? sharedProfile : window.ALPS_INITIAL_CONTENT || defaultXml;
+            // asd --edit: the file as it is, even when empty, since Save compares against it
+            const initialContent = window.ALPS_EDIT
+                ? window.ALPS_INITIAL_CONTENT
+                : sharedProfile !== null ? sharedProfile : window.ALPS_INITIAL_CONTENT || defaultXml;
             this.editor.setValue(initialContent);
             // Auto-detect mode
             const trimmed = initialContent.trim();
@@ -461,7 +464,8 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
                 iframe.src = diagram;
             }
             this.debugLog('Preview updated');
-            this.updateValidationMark(true);
+            // A slow preview must not mark content valid that was edited meanwhile
+            if (this.editor.getValue() === content) this.updateValidationMark(true);
             this.displayErrors([]);
 
         } catch (error) {
@@ -953,7 +957,8 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
     }
 
     getProfileFragment() {
-        if (!window.location.hash) return '';
+        // asd --edit edits the file, never a profile carried in the URL
+        if (window.ALPS_EDIT || !window.location.hash) return '';
         const params = new URLSearchParams(window.location.hash.substring(1));
         return params.get('profile') || '';
     }
