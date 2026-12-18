@@ -200,10 +200,15 @@ export async function startEditServer(options: EditServerOptions): Promise<EditS
 
     const temp = path.join(path.dirname(file), `.${path.basename(file)}.${crypto.randomBytes(4).toString('hex')}.tmp`);
     const mode = fs.statSync(file).mode & 0o7777;
-    fs.writeFileSync(temp, body, { mode });
-    // writeFileSync's mode goes through the umask; the saved file keeps the profile's own.
-    fs.chmodSync(temp, mode);
-    fs.renameSync(temp, file);
+    try {
+      fs.writeFileSync(temp, body, { mode });
+      // writeFileSync's mode goes through the umask; the saved file keeps the profile's own.
+      fs.chmodSync(temp, mode);
+      fs.renameSync(temp, file);
+    } catch (error) {
+      fs.rmSync(temp, { force: true });
+      throw error;
+    }
 
     if (output) {
       // The profile is saved already; a failed page must not report the save as failed.

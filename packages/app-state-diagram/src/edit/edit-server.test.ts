@@ -382,6 +382,25 @@ describe('edit server', () => {
     expect((await put(profileWithTitle('Back'))).status).toBe(200);
   });
 
+  it('leaves the profile and no temporary file behind when the write fails', async () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    // On the module object itself: the `import * as fs` namespace above has read-only getters.
+    const rename = jest.spyOn(require('fs') as typeof fs, 'renameSync').mockImplementationOnce(() => {
+      throw new Error('EXDEV: cross-device link not permitted');
+    });
+    try {
+      const res = await put(profileWithTitle('Changed'));
+
+      expect(res.status).toBe(500);
+      expect(fs.readFileSync(profile, 'utf-8')).toBe(profileWithTitle('Shop'));
+      expect(fs.readdirSync(dir).sort()).toEqual(['alps.json', 'backup']);
+      expect(error).toHaveBeenCalledWith('asd --edit: EXDEV: cross-device link not permitted');
+    } finally {
+      rename.mockRestore();
+      error.mockRestore();
+    }
+  });
+
   describe('without a backup directory given', () => {
     let tmpdir: jest.SpyInstance;
 
