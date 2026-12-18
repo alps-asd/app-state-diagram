@@ -34,6 +34,23 @@ function isUrl(text) {
 }
 
 /**
+ * Whether a profile's href may become a link: http(s), a relative path or a #fragment.
+ * Others, such as javascript:, would run in the page that shows the profile, and one starting
+ * with // or \ takes the page's own scheme to another host (file://host/... in a local page).
+ * @param {string} href
+ * @returns {boolean}
+ */
+function isLinkable(href) {
+    // As the URL parser reads it: tabs and newlines dropped, leading spaces and controls trimmed
+    if (/^[\u0000-\u0020]*(\\|\/[\\/])/.test(href.replace(/[\t\n\r]/g, ''))) return false;
+    try {
+        return ['http:', 'https:'].includes(new URL(href, 'http://relative.invalid/').protocol);
+    } catch {
+        return false;
+    }
+}
+
+/**
  * Escape HTML special characters
  * @param {string} text
  * @returns {string}
@@ -61,7 +78,7 @@ function createMetaItem(label, value, cssClass = '', url = '', title = '') {
     let valueHtml = escapeHtml(value);
     const attrs = [];
 
-    if (url) {
+    if (url && isLinkable(url)) {
         let displayValue = value;
         let targetBlank = '';
 
@@ -74,7 +91,7 @@ function createMetaItem(label, value, cssClass = '', url = '', title = '') {
             displayValue = displayValue.substring(0, 27) + '...';
         }
 
-        valueHtml = `<a href="${url}"${targetBlank}>${escapeHtml(displayValue)}</a>`;
+        valueHtml = `<a href="${escapeHtml(url)}"${targetBlank}>${escapeHtml(displayValue)}</a>`;
     }
 
     if (value && value.length > 140) {
@@ -386,6 +403,7 @@ function generateLinksHtml(links) {
 
     const items = links.map(link => {
         const label = link.title || link.rel;
+        if (!isLinkable(link.href)) return `<li>${escapeHtml(label)}</li>`;
         return `<li><a rel="${escapeHtml(link.rel)}" href="${escapeHtml(link.href)}">${escapeHtml(label)}</a></li>`;
     }).join('\n');
 

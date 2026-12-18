@@ -20,6 +20,21 @@ export function isUrl(text: string): boolean {
 }
 
 /**
+ * Whether a profile's href may become a link: http(s), a relative path or a #fragment.
+ * Others, such as javascript:, would run in the page that shows the profile, and one starting
+ * with // or \ takes the page's own scheme to another host (file://host/... in a local page).
+ */
+function isLinkable(href: string): boolean {
+  // As the URL parser reads it: tabs and newlines dropped, leading spaces and controls trimmed
+  if (/^[\u0000-\u0020]*(\\|\/[\\/])/.test(href.replace(/[\t\n\r]/g, ''))) return false;
+  try {
+    return ['http:', 'https:'].includes(new URL(href, 'http://relative.invalid/').protocol);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Escape HTML special characters
  */
 export function escapeHtml(text: string | undefined | null): string {
@@ -45,7 +60,7 @@ function createMetaItem(
   let valueHtml = escapeHtml(value);
   const attrs: string[] = [];
 
-  if (url) {
+  if (url && isLinkable(url)) {
     let displayValue = value;
     let targetBlank = '';
 
@@ -58,7 +73,7 @@ function createMetaItem(
       displayValue = displayValue.substring(0, 27) + '...';
     }
 
-    valueHtml = `<a href="${url}"${targetBlank}>${escapeHtml(displayValue)}</a>`;
+    valueHtml = `<a href="${escapeHtml(url)}"${targetBlank}>${escapeHtml(displayValue)}</a>`;
   }
 
   if (value.length > 140) {
@@ -355,6 +370,7 @@ export function generateLinksHtml(links: AlpsLink[]): string {
 
   const items = links.map(link => {
     const label = link.title || link.rel;
+    if (!isLinkable(link.href)) return `<li>${escapeHtml(label)}</li>`;
     return `<li><a rel="${escapeHtml(link.rel)}" href="${escapeHtml(link.href)}">${escapeHtml(label)}</a></li>`;
   }).join('\n');
 

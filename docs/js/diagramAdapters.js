@@ -429,6 +429,30 @@ window.addEventListener('message', function(event) {
     }
 });
 
+// Diagram view mode: only the diagram, without title, tables, links and controls
+function applyViewMode(mode) {
+    const display = mode === 'diagram' ? 'none' : '';
+    document.querySelectorAll('.legend, table, h2, .selector-container, h2 + ul, h1, h1 + p, .diagram-controls').forEach(el => {
+        el.style.display = display;
+    });
+}
+
+// The editor sets the view mode and reads the page through messages, since the
+// asd --edit preview is sandboxed and its document is closed to the editor
+window.addEventListener('message', function(event) {
+    if (!event.data || event.source !== window.parent) return;
+    if (event.data.type === 'applyViewMode') {
+        applyViewMode(event.data.mode);
+    } else if (event.data.type === 'readPreview') {
+        const svg = document.querySelector('#svg-graph svg');
+        window.parent.postMessage({
+            type: 'preview',
+            html: '<!DOCTYPE html>' + document.documentElement.outerHTML,
+            svg: svg ? new XMLSerializer().serializeToString(svg) : null
+        }, '*');
+    }
+});
+
 // Forward F8 key to parent for preview toggle (when iframe has focus)
 document.addEventListener('keydown', function(event) {
     if (event.key === 'F8' && window.parent !== window) {

@@ -15,6 +15,11 @@ class AlpsEditor {
         const hasApi = (typeof window.ALPSEDITOR_HAS_API === 'boolean') ? window.ALPSEDITOR_HAS_API : false;
         this.isStaticMode = !hasApi || this.isLocalMode;
         this.initialUrlState = this.readSharedUrlState();
+        this.viewMode = this.initialUrlState.view;
+        this.isProfileValid = false;
+        this.saveButton = null;
+        // Each validation run gets a number; a run that is no longer the last one leaves the page alone
+        this.validationRun = 0;
         // Ensure static/local environments use client-side diagramming before first preview
         if (this.isLocalMode || this.isStaticMode) {
             this.adapterManager.setAdapter('alps2dot');
@@ -59,6 +64,7 @@ class AlpsEditor {
 
     async init() {
         document.addEventListener('DOMContentLoaded', async () => {
+            this.setupEditMode();
             this.editor = ace.edit("editor");
             this.editor.setTheme("ace/theme/github");
             this.configureAceEditor();
@@ -247,8 +253,12 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
 
             // Use shared URL content first, then pre-loaded content if available (from CLI output)
             const sharedProfile = await this.loadProfileFromFragment();
-            const initialContent = sharedProfile !== null ? sharedProfile : window.ALPS_INITIAL_CONTENT || defaultXml;
+            // asd --edit: the file as it is, even when empty, since Save compares against it
+            const initialContent = window.ALPS_EDIT
+                ? window.ALPS_INITIAL_CONTENT
+                : sharedProfile !== null ? sharedProfile : window.ALPS_INITIAL_CONTENT || defaultXml;
             this.editor.setValue(initialContent);
+            if (window.ALPS_EDIT) this.markSaved(initialContent);
             // Auto-detect mode
             const trimmed = initialContent.trim();
             if (trimmed.startsWith('{')) {
@@ -297,6 +307,10 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
         };
 
         this.editor.getSession().on('change', () => {
+            this.validationRun++;
+            // Save waits for the validation of what is in the editor now
+            this.isProfileValid = false;
+            this.updateSaveButton();
             clearTimeout(this.debounceTimer);
             this.debounceTimer = setTimeout(() => this.validateAndPreview(), 300);
         });
@@ -308,8 +322,13 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
         document.addEventListener('keydown', (event) => {
             if ((event.ctrlKey || event.metaKey) && event.key === 's') {
                 event.preventDefault();
-                // Ctrl+S saves Profile (ALPS source)
-                document.getElementById('downloadProfile')?.click();
+                if (this.saveButton) {
+                    // asd --edit: Ctrl+S saves to the file, never downloads
+                    if (!this.saveButton.disabled) this.saveProfile();
+                } else {
+                    // Ctrl+S saves Profile (ALPS source)
+                    document.getElementById('downloadProfile')?.click();
+                }
             }
             // F8 toggles Preview mode on/off (returns to previous mode)
             if (event.key === 'F8') {
@@ -398,6 +417,7 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
     }
 
     async validateAndPreview() {
+        const run = ++this.validationRun;
         const content = this.editor.getValue();
         const fileType = this.detectFileType(content);
         document.getElementById('fileTypeDisplay').textContent = fileType;
@@ -417,22 +437,29 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
 
         this.debugLog(`File type: ${fileType}, Local Validation: ${validationResult.isValid ? 'Success' : 'Failure'}`);
 
+        // Save follows the profile's validity; a diagram that fails to render does not block it
+        this.isProfileValid = validationResult.isValid;
+        this.updateSaveButton();
+
         if (validationResult.isValid) {
-            await this.updatePreview(content, fileType);
+            await this.updatePreview(content, fileType, run);
         } else {
             this.updateValidationMark(false);
             this.displayErrors(validationResult.errors);
         }
 
+        if (run !== this.validationRun) return;
         this.editor.getSession().setAnnotations(validationResult.errors);
     }
 
-    async updatePreview(content, fileType) {
+    async updatePreview(content, fileType, run) {
         try {
             this.debugLog(`Using ${this.adapterManager.getCurrentAdapter().getName()} for diagram generation`);
 
             // Use the adapter manager to generate diagram
             const diagram = await this.adapterManager.generateDiagram(content, fileType);
+            // The content was edited while the diagram was drawn; the newer run updates the page
+            if (run !== this.validationRun) return;
 
             const iframe = document.getElementById('preview-frame');
             // Apply view mode after iframe loads
@@ -453,6 +480,7 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
             this.displayErrors([]);
 
         } catch (error) {
+            if (run !== this.validationRun) return;
             this.handleError(error, 'Diagram generation failed');
             this.updateValidationMark(false);
             const apiErrors = [{
@@ -487,7 +515,9 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
         const params = new URLSearchParams(window.location.search);
         const rawView = params.get('view');
         const rawLabel = params.get('label');
-        const rawHash = profile ? fragmentParams.get('hash') || '' : window.location.hash;
+        // asd --edit does not read a profile in the URL, nor take it for a descriptor anchor
+        const isIgnoredProfile = window.ALPS_EDIT && this.isProfileFragment();
+        const rawHash = profile ? fragmentParams.get('hash') || '' : isIgnoredProfile ? '' : window.location.hash;
         return {
             view: ['document', 'diagram', 'preview'].includes(rawView) ? rawView : this.getDefaultViewMode(),
             tag: this.getTagsFromValues(params.getAll('tag')),
@@ -534,7 +564,8 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
             url.searchParams.delete('size');
         }
 
-        if (state.profile) {
+        // asd --edit keeps no profile in the URL, whatever a message from the preview says
+        if (state.profile && !window.ALPS_EDIT) {
             const hashParams = new URLSearchParams();
             hashParams.set('profile', state.profile);
             if (state.hash) {
@@ -587,6 +618,8 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
     }
 
     applyViewMode(mode) {
+        this.viewMode = mode;
+        this.updateSaveButton();
         const iframe = document.getElementById('preview-frame');
         const editorContainer = document.getElementById('editor-container');
 
@@ -595,29 +628,28 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
             editorContainer.style.display = mode === 'preview' ? 'none' : '';
         }
 
-        if (!iframe?.contentDocument) return;
+        // A message, not the frame's document: asd --edit sandboxes the preview in its own origin
+        iframe?.contentWindow?.postMessage({ type: 'applyViewMode', mode }, '*');
+    }
 
-        const doc = iframe.contentDocument;
-        const isDiagramOnly = mode === 'diagram';
-        const elementsToToggle = doc.querySelectorAll('.legend, table, h2, .selector-container');
-        const linksSection = doc.querySelector('h2 + ul'); // Links section
-
-        elementsToToggle.forEach(el => {
-            el.style.display = isDiagramOnly ? 'none' : '';
+    /** The preview's page and diagram as they are now, or null when there is no preview. */
+    readPreview() {
+        const frame = document.getElementById('preview-frame')?.contentWindow;
+        return new Promise((resolve) => {
+            const onMessage = (event) => {
+                if (event.source !== frame || event.data?.type !== 'preview') return;
+                clearTimeout(timer);
+                window.removeEventListener('message', onMessage);
+                resolve(event.data);
+            };
+            // A blank frame (no preview yet) does not answer
+            const timer = setTimeout(() => {
+                window.removeEventListener('message', onMessage);
+                resolve(null);
+            }, 2000);
+            window.addEventListener('message', onMessage);
+            frame?.postMessage({ type: 'readPreview' }, '*');
         });
-        if (linksSection) {
-            linksSection.style.display = isDiagramOnly ? 'none' : '';
-        }
-
-        // Hide h1 title and doc paragraph in diagram mode
-        const title = doc.querySelector('h1');
-        const docPara = doc.querySelector('h1 + p');
-        if (title) title.style.display = isDiagramOnly ? 'none' : '';
-        if (docPara) docPara.style.display = isDiagramOnly ? 'none' : '';
-
-        // Hide diagram controls in diagram mode (Label/Size selectors)
-        const controls = doc.querySelector('.diagram-controls');
-        if (controls) controls.style.display = isDiagramOnly ? 'none' : '';
     }
 
     displayErrors(errors) {
@@ -762,27 +794,24 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
         }
 
         // HTML download - get from iframe (Profile already embedded as hidden)
-        document.getElementById('downloadHtml')?.addEventListener('click', () => {
-            const iframe = document.getElementById('preview-frame');
-            if (!iframe?.contentDocument) {
+        document.getElementById('downloadHtml')?.addEventListener('click', async () => {
+            const preview = await this.readPreview();
+            if (!preview) {
                 alert('No preview available');
                 return;
             }
-            const html = '<!DOCTYPE html>' + iframe.contentDocument.documentElement.outerHTML;
-            this.downloadFile(html, 'alps.html', 'text/html');
+            this.downloadFile(preview.html, 'alps.html', 'text/html');
             this.closeDownloadMenu();
         });
 
         // SVG download - extract from iframe
-        document.getElementById('downloadSvg')?.addEventListener('click', () => {
-            const iframe = document.getElementById('preview-frame');
-            const svg = iframe?.contentDocument?.querySelector('#svg-graph svg');
-            if (!svg) {
+        document.getElementById('downloadSvg')?.addEventListener('click', async () => {
+            const preview = await this.readPreview();
+            if (!preview?.svg) {
                 alert('No SVG available');
                 return;
             }
-            const svgData = new XMLSerializer().serializeToString(svg);
-            this.downloadFile(svgData, 'alps-diagram.svg', 'image/svg+xml');
+            this.downloadFile(preview.svg, 'alps-diagram.svg', 'image/svg+xml');
             this.closeDownloadMenu();
         });
 
@@ -805,6 +834,92 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
             this.downloadFile(content, filename, mimeType);
             this.closeDownloadMenu();
         });
+    }
+
+    // asd --edit serves the editor with window.ALPS_EDIT; Save writes the profile back to the file.
+    setupEditMode() {
+        if (!window.ALPS_EDIT) return;
+        // The token is in a cookie now; keep it out of the address bar and of Share URLs.
+        const url = new URL(window.location.href);
+        url.searchParams.delete('token');
+        // A profile in the URL is not what this editor edits (see readSharedUrlState)
+        if (this.isProfileFragment()) url.hash = '';
+        window.history.replaceState(null, '', url.toString());
+        // The preview shows the profile's own content; in an opaque origin it cannot reach the file.
+        document.getElementById('preview-frame').setAttribute('sandbox', 'allow-scripts allow-popups');
+
+        this.editVersion = window.ALPS_EDIT.version;
+        this.saveTitle = 'Save to the file (Ctrl/Cmd+S)';
+        this.saveButton = document.createElement('button');
+        this.saveButton.id = 'saveButton';
+        this.saveButton.textContent = 'Save';
+        this.saveButton.addEventListener('click', () => this.saveProfile());
+        document.getElementById('shareUrlButton').after(this.saveButton);
+        this.updateSaveButton();
+    }
+
+    updateSaveButton() {
+        const button = this.saveButton;
+        if (!button || this.isSaving) return;
+        const isPreview = this.viewMode === 'preview';
+        button.disabled = isPreview || !this.isProfileValid;
+        if (isPreview) {
+            button.title = 'Leave Preview to edit and save (F8)';
+        } else {
+            button.title = this.isProfileValid ? this.saveTitle : 'Fix the errors to save';
+        }
+    }
+
+    /** Remembers what the file holds now, and how the editor shows it. */
+    markSaved(content) {
+        this.savedContent = content;
+        // The editor joins lines with one line ending; the file may mix CRLF and LF
+        this.savedBuffer = this.editor.getValue();
+    }
+
+    async saveProfile() {
+        const button = this.saveButton;
+        const showResult = (text) => {
+            clearTimeout(this.saveResultTimer);
+            button.textContent = text;
+            this.saveResultTimer = setTimeout(() => { button.textContent = 'Save'; }, 1500);
+        };
+        const buffer = this.editor.getValue();
+        // Unedited, Save sends the file's own bytes: nothing is rewritten, and the -o page is regenerated
+        const body = buffer === this.savedBuffer ? this.savedContent : buffer;
+        this.isSaving = true;
+        button.disabled = true;
+        try {
+            const response = await fetch('/profile', {
+                method: 'PUT',
+                headers: { 'X-Alps-Base': this.editVersion },
+                body
+            });
+            const data = await response.json();
+            if (!response.ok) {
+                showResult('Not saved');
+                alert(data.error);
+                return;
+            }
+            this.editVersion = data.version;
+            this.savedContent = body;
+            this.savedBuffer = buffer;
+            const time = new Date().toLocaleTimeString();
+            if (this.editor.getValue() !== buffer) {
+                // Edited while saving: what is in the editor now is not saved yet
+                this.saveTitle = `Saved at ${time} without the edits made since (Ctrl/Cmd+S)`;
+                showResult('Edited since');
+                return;
+            }
+            this.saveTitle = `Saved at ${time} (Ctrl/Cmd+S)`;
+            showResult('Saved ✓');
+        } catch (error) {
+            showResult('Not saved');
+            alert(error.message);
+        } finally {
+            this.isSaving = false;
+            this.updateSaveButton();
+        }
     }
 
     setupShareUrlButton() {
@@ -852,7 +967,9 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
         const compressed = await new Response(
             new Blob([this.editor.getValue()]).stream().pipeThrough(new CompressionStream('deflate-raw'))
         ).arrayBuffer();
-        const url = new URL(window.location.href);
+        const here = new URL(window.location.href);
+        // The asd --edit server shows only its file, so its Share URL opens the public editor.
+        const url = window.ALPS_EDIT ? new URL(here.search, 'https://editor.app-state-diagram.com/') : here;
         url.hash = `profile=${this.uint8ArrayToBase64Url(new Uint8Array(compressed))}`;
         return url.toString();
     }
@@ -874,9 +991,15 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
     }
 
     getProfileFragment() {
-        if (!window.location.hash) return '';
+        // asd --edit edits the file, never a profile carried in the URL
+        if (window.ALPS_EDIT || !window.location.hash) return '';
         const params = new URLSearchParams(window.location.hash.substring(1));
         return params.get('profile') || '';
+    }
+
+    // `#profile=...` as Share URL writes it; `#profile` alone is a descriptor anchor
+    isProfileFragment() {
+        return /(?:^|&)profile=/.test(window.location.hash.substring(1));
     }
 
     base64UrlToUint8Array(value) {
@@ -1265,6 +1388,8 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
             // Validate origin for defense-in-depth security (skip for local/blob URLs)
             const isLocalOrBlob = this.isLocalMode || event.origin === 'null';
             if (!isLocalOrBlob && event.origin !== window.location.origin) return;
+            // Only the preview talks to the editor; an opaque origin alone could be any frame or window
+            if (event.source !== document.getElementById('preview-frame')?.contentWindow) return;
 
             if (event.data && event.data.type === 'diagramStateChanged') {
                 this.replaceSharedUrlState(event.data.state || {});

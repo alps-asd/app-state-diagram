@@ -61,6 +61,7 @@ asd profile.json -f dot             # Generate DOT
 asd profile.json -f svg --tag flow-purchase -o flow-purchase.svg  # Only the tagged part
 asd profile.json --validate         # Validate only
 asd -w profile.json                 # Watch mode with Chrome live reload
+asd --edit profile.json             # Edit in the browser; Save writes the file back
 asd merge <base.json> <partial.json> # Merge ALPS documents
 ```
 

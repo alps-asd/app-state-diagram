@@ -54,6 +54,22 @@ body, html {
     cursor: wait;
 }
 
+/* Save (asd --edit only) */
+#saveButton {
+    margin-right: 5px;
+    padding: 5px 10px;
+    border: none;
+    border-radius: 3px;
+    background-color: #6f42c1;
+    color: white;
+    cursor: pointer;
+}
+
+#saveButton:disabled {
+    background-color: #999;
+    cursor: not-allowed;
+}
+
 #validationMark {
     margin-right: 10px;
 }

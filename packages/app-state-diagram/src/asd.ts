@@ -11,13 +11,12 @@ import * as path from 'path';
 import { parseAlpsAuto } from './parser/alps-parser';
 import { generateDot } from './generator/dot-generator';
 import { generateMermaid } from './generator/mermaid-generator';
-import { dotToSvg, dotToSvgHighQuality } from './generator/svg-generator';
+import { dotToSvgHighQuality } from './generator/svg-generator';
 import { getDescriptorIdsByTags } from './graph';
-import { generateHtml } from './generator/html-generator';
-import { loadFlowDocs } from './generator/flow-vocabulary';
+import { generateHtmlDocument } from './generator/html-document';
 import { FileResolver } from './resolver/file-resolver';
-import { inlineExternalDocs } from './resolver/doc-inliner';
 import { startWatch } from './watch';
+import { isWildcardHost, startEditServer } from './edit/edit-server';
 import { AlpsValidator } from './validator';
 import { AlpsMerger } from './merger';
 import { version } from '../package.json';
@@ -61,6 +60,8 @@ program
   .option('--validate', 'Validate ALPS profile')
   .option('-w, --watch', 'Watch mode with live reload (requires Chrome with --remote-debugging-port=9222)')
   .option('--port <port>', 'CDP port for watch mode (default: 9222)', '9222')
+  .option('--edit', 'Edit the profile in the ALPS editor in the browser; Save writes it back')
+  .option('--listen <host:port>', 'Address for --edit; port 0 picks a free port', '127.0.0.1:0')
   .action(async (inputFile: string | undefined, options) => {
     // Show help if no input file
     if (!inputFile) {
@@ -72,6 +73,8 @@ Options:
   -f, --format <format>   Output format (html|svg|dot|mermaid)
   -o, --output <file>     Output file (default: <input>.html)
   --port <port>           CDP port for watch mode (default: 9222)
+  --edit                  Edit in the browser; Save writes the file back
+  --listen <host:port>    Address for --edit (default: 127.0.0.1:0)
   --label <mode>          Label mode: id or title
   --tag <tags>            Only the parts tagged with any of these (svg|dot|mermaid)
   --no-3d                 Leave 3D browse mode out of the HTML
@@ -89,6 +92,55 @@ Options:
       if (!fs.existsSync(absolutePath)) {
         console.error(`Profile file not found: ${inputFile}`);
         process.exit(1);
+      }
+
+      const labelMode = options.label === 'title' ? 'title' : 'id';
+      const htmlOptions = { label: labelMode, theme: options.theme, enable3d: !threeDDisabled } as const;
+
+      // Before parsing, so that a broken profile can be opened and fixed
+      if (options.edit) {
+        if (
+          options.watch || options.echo || options.validate || options.tag !== undefined ||
+          (options.format !== undefined && options.format !== 'html')
+        ) {
+          console.error('--edit does not work with --watch, --echo, --validate, --tag or -f other than html');
+          process.exit(1);
+        }
+        if (program.getOptionValueSource('port') === 'cli') {
+          console.error('--port is the CDP port of --watch; give --edit its address with --listen host:port');
+          process.exit(1);
+        }
+        // An IPv6 host comes in brackets: [::1]:8080
+        const listen = /^(?:\[(.+)\]|([^:]+)):(\d+)$/.exec(options.listen);
+        if (!listen || Number(listen[3]) > 65535) {
+          console.error('--listen takes host:port, e.g. 127.0.0.1:8080 or [::1]:8080');
+          process.exit(1);
+        }
+        const host = listen[1] ?? listen[2];
+        // The same file by any path: the same name, a symlink or a hard link (stat follows symlinks).
+        // An -o that does not exist yet cannot be the profile.
+        // BigInt: large inode numbers (Windows file indexes) do not fit a Number exactly.
+        const outputStat = options.output ? fs.statSync(options.output, { bigint: true, throwIfNoEntry: false }) : undefined;
+        const profileStat = fs.statSync(absolutePath, { bigint: true });
+        if (outputStat && outputStat.dev === profileStat.dev && outputStat.ino === profileStat.ino) {
+          console.error('-o must not be the profile being edited');
+          process.exit(1);
+        }
+        const server = await startEditServer({
+          profile: inputFile,
+          editorDir: path.join(__dirname, 'editor'),
+          host,
+          port: Number(listen[3]),
+          output: options.output,
+          html: htmlOptions,
+        });
+        console.log(`Editing ${inputFile} at ${server.url}`);
+        if (isWildcardHost(host)) {
+          console.log(`Listening on all of this machine's addresses (${host}); if the name does not resolve, use one of them instead.`);
+        }
+        console.log(`Backups: ${server.backupDir}`);
+        console.log('Press Ctrl+C to stop.');
+        return;
       }
 
       const content = fs.readFileSync(absolutePath, 'utf-8');
@@ -152,56 +204,43 @@ Options:
 
       const format = options.format || 'html';
 
-      // HTML only: bring externalized docs (doc.href to local files such as
-      // alps/docs/<id>.md) into the profile, so the table and the embedded
-      // profile show them instead of empty docs. Diagram formats do not
-      // use docs.
-      let sourceContent = content;
-      if (!['mermaid', 'dot', 'svg'].includes(format)) {
-        const selfContained = inlineExternalDocs(content, basePath);
-        if (selfContained.inlined.length > 0) {
-          sourceContent = selfContained.content;
-          document = parseAlpsAuto(sourceContent);
-        }
-      }
-
-      // Resolve external references
-      const resolver = new FileResolver(basePath);
-      document = await resolver.resolve(document);
-
-      if (tags.length > 0 && getDescriptorIdsByTags(document, tags).size === 0) {
-        console.error(`No descriptors match tag(s): ${tags.join(', ')}`);
-        process.exit(1);
-      }
-
-      // Generate DOT
-      const labelMode = options.label === 'title' ? 'title' : 'id';
-      const dotContent = generateDot(document, labelMode, tags);
-
-      const mermaidContent = format === 'mermaid' ? generateMermaid(document, tags) : '';
-      if (tags.length > 0 && !(format === 'mermaid' ? mermaidContent : dotContent)) {
-        console.error('No diagram nodes match the selected tags.');
-        process.exit(1);
-      }
-
       let output: string;
       let outputExt: string;
 
-      if (format === 'mermaid') {
-        output = mermaidContent;
-        outputExt = '.mmd';
-      } else if (format === 'dot') {
-        output = dotContent;
-        outputExt = '.dot';
-      } else if (format === 'svg') {
-        // Use high quality (local dot) for standalone SVG output
-        output = await dotToSvgHighQuality(dotContent);
-        outputExt = '.svg';
-      } else {
+      if (!['mermaid', 'dot', 'svg'].includes(format)) {
         // HTML: output standalone documentation
-        const svgContent = await dotToSvg(dotContent);
-        output = generateHtml(document, svgContent, sourceContent, options.theme, !threeDDisabled, loadFlowDocs(document, basePath));
+        output = await generateHtmlDocument(content, basePath, htmlOptions);
         outputExt = '.html';
+      } else {
+        // Resolve external references
+        const resolver = new FileResolver(basePath);
+        document = await resolver.resolve(document);
+
+        if (tags.length > 0 && getDescriptorIdsByTags(document, tags).size === 0) {
+          console.error(`No descriptors match tag(s): ${tags.join(', ')}`);
+          process.exit(1);
+        }
+
+        // Generate DOT
+        const dotContent = generateDot(document, labelMode, tags);
+
+        const mermaidContent = format === 'mermaid' ? generateMermaid(document, tags) : '';
+        if (tags.length > 0 && !(format === 'mermaid' ? mermaidContent : dotContent)) {
+          console.error('No diagram nodes match the selected tags.');
+          process.exit(1);
+        }
+
+        if (format === 'mermaid') {
+          output = mermaidContent;
+          outputExt = '.mmd';
+        } else if (format === 'dot') {
+          output = dotContent;
+          outputExt = '.dot';
+        } else {
+          // Use high quality (local dot) for standalone SVG output
+          output = await dotToSvgHighQuality(dotContent);
+          outputExt = '.svg';
+        }
       }
 
       // Output
