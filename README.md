@@ -56,8 +56,8 @@ asd [options] <profile.json|profile.xml>
 | `-f, --format <format>` | Output format: `html` (default), `svg`, `dot`, `mermaid` |
 | `-w, --watch` | Watch mode with live reload |
 | `--port <port>` | CDP port for watch mode (default: 9222) |
-| `--edit` | Edit the profile in the online editor served locally; Save writes it back to the file (and regenerates `-o` HTML). Each save keeps the previous version in a private directory under the system temp directory, printed as `Backups:` at start. The editor page loads its libraries from CDNs, so the browser needs network access |
-| `--listen <host:port>` | Address for `--edit` (default: `127.0.0.1:0`, a free port; IPv6 as `[::1]:8080`). The connection is plain HTTP, so the token is visible on the network: use `127.0.0.1`, a VPN such as Tailscale, or a TLS proxy |
+| `--edit` | Edit the profile in the online editor served locally; Save writes it back to the file (and regenerates `-o` HTML). Each save keeps the previous version in a private directory under the system temp directory, printed as `Backups:` at start. The editor page loads its libraries from CDNs, so the browser needs network access. Run one `asd --edit` per file |
+| `--listen <host:port>` | Address for `--edit` (default: `127.0.0.1:0`, a free port; IPv6 as `[::1]:8080`). The connection is plain HTTP, so the token is visible on the network: use `127.0.0.1`, a VPN such as Tailscale, or a TLS proxy. The browser also sends the cookie to other services on the same host name, so keep it on loopback unless you need otherwise |
 | `--label <mode>` | Label mode: `id` (default) or `title` |
 | `--tag <tags>` | Only the states and transitions tagged with any of these tags, as the page's "Show selected tags only" draws them: `--tag flow-a,flow-b`, `--tag "flow-a flow-b"` or `--tag flow-a --tag flow-b`. `svg`, `dot` and `mermaid` only |
 | `--validate` | Validate ALPS profile only |

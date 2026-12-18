@@ -21,6 +21,7 @@ describe('edit server', () => {
   let server: EditServer;
   let origin: string;
   let log: jest.SpyInstance;
+  let onReceive: () => void = () => undefined;
 
   const start = async (options: Partial<EditServerOptions> = {}): Promise<void> => {
     server = await startEditServer({
@@ -30,9 +31,42 @@ describe('edit server', () => {
       port: 0,
       html: { enable3d: false },
       backupDir,
+      onReceive: () => onReceive(),
       ...options,
     });
     origin = new URL(server.url).origin;
+  };
+
+  /** Sends a save's head and part of its body, and resolves once the server reads that body. */
+  const startSave = async (body: string, base: string) => {
+    const req = http.request(`${origin}/profile`, {
+      method: 'PUT',
+      headers: { Origin: origin, Cookie: await cookieOf(), 'X-Alps-Base': base },
+    });
+    const response = once(req, 'response');
+    const receiving = new Promise<void>((resolve) => {
+      onReceive = resolve;
+    });
+    const giveUp = new AbortController();
+    const timeout = setTimeout(5000, undefined, { signal: giveUp.signal }).then(() => {
+      throw new Error('The server did not start reading the body');
+    });
+    timeout.catch(() => undefined);
+    req.write(body.slice(0, 10));
+    try {
+      await Promise.race([receiving, timeout]);
+    } catch (error) {
+      req.destroy();
+      throw error;
+    } finally {
+      giveUp.abort();
+    }
+    return async (): Promise<number> => {
+      req.end(body.slice(10));
+      const [res] = (await response) as [http.IncomingMessage];
+      res.resume();
+      return res.statusCode!;
+    };
   };
 
   const cookieOf = async (): Promise<string> => {
@@ -290,43 +324,42 @@ describe('edit server', () => {
     });
 
     it('checks the base against the file as it is once the body has arrived', async () => {
-      const req = http.request(`${origin}/profile`, {
-        method: 'PUT',
-        headers: { Origin: origin, Cookie: await cookieOf(), 'X-Alps-Base': sha1(original) },
-      });
-      const response = once(req, 'response');
-      const changed = profileWithTitle('Changed');
       const elsewhere = profileWithTitle('Elsewhere');
+      const finish = await startSave(profileWithTitle('Changed'), sha1(original));
 
-      req.write(changed.slice(0, 10));
-      // The server exposes no event for "headers in, body pending"; give it a moment to start reading.
-      await setTimeout(50);
       fs.writeFileSync(profile, elsewhere);
-      req.end(changed.slice(10));
-      const [res] = (await response) as [http.IncomingMessage];
-      res.resume();
 
-      expect(res.statusCode).toBe(409);
+      expect(await finish()).toBe(409);
       expect(fs.readFileSync(profile, 'utf-8')).toBe(elsewhere);
     });
 
     it('saves while another save is still sending its body', async () => {
-      const stalled = http.request(`${origin}/profile`, {
-        method: 'PUT',
-        headers: { Origin: origin, Cookie: await cookieOf(), 'X-Alps-Base': sha1(original) },
-      });
-      const stalledResponse = once(stalled, 'response');
-      const late = profileWithTitle('Late');
-      stalled.write(late.slice(0, 10));
-      // The server exposes no event for "headers in, body pending"; give it a moment to start reading.
-      await setTimeout(50);
+      const finishLate = await startSave(profileWithTitle('Late'), sha1(original));
 
       expect((await put(profileWithTitle('Quick'))).status).toBe(200);
+      expect(await finishLate()).toBe(409);
+    });
 
-      stalled.end(late.slice(10));
-      const [res] = (await stalledResponse) as [http.IncomingMessage];
-      res.resume();
-      expect(res.statusCode).toBe(409);
+    it('leaves a file another program wrote while saving, with no backup or temporary file', async () => {
+      const elsewhere = profileWithTitle('Elsewhere');
+      // On the module object itself: the `import * as fs` namespace above has read-only getters.
+      const realFs = require('fs') as typeof fs;
+      const chmod = realFs.chmodSync;
+      const between = jest.spyOn(realFs, 'chmodSync').mockImplementationOnce((file, mode) => {
+        chmod(file, mode);
+        fs.writeFileSync(profile, elsewhere);
+      });
+      try {
+        const res = await put(profileWithTitle('Changed'));
+
+        expect(res.status).toBe(409);
+        expect((await json(res)).error).toContain('Reload the editor');
+      } finally {
+        between.mockRestore();
+      }
+      expect(fs.readFileSync(profile, 'utf-8')).toBe(elsewhere);
+      expect(fs.readdirSync(dir).sort()).toEqual(['alps.json', 'backup']);
+      expect(backups()).toEqual([]);
     });
 
     it('saves an XML profile', async () => {
@@ -342,7 +375,33 @@ describe('edit server', () => {
       await start({ output });
 
       expect((await put(profileWithTitle('Regenerated'))).status).toBe(200);
+      await server.idle();
       expect(fs.readFileSync(output, 'utf-8')).toContain('Regenerated');
+    });
+
+    it('answers before the page is done, and gives up on a page that takes too long', async () => {
+      const hanging = http.createServer(() => undefined).listen(0, '127.0.0.1');
+      await once(hanging, 'listening');
+      const remote = `http://127.0.0.1:${(hanging.address() as AddressInfo).port}/common.json`;
+      await server.close();
+      const output = path.join(dir, 'alps.html');
+      await start({ output, htmlTimeoutMs: 100 });
+      const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const changed = JSON.stringify({ alps: { title: 'Slow', descriptor: [{ id: 'Home', descriptor: [{ href: `${remote}#id` }] }] } });
+      try {
+        expect((await put(changed)).status).toBe(200);
+        expect(savedLines()).toEqual([]);
+
+        await server.idle();
+
+        expect(error).toHaveBeenCalledWith(`Gave up regenerating ${output} after 0.1 s; save again to retry.`);
+        expect(fs.existsSync(output)).toBe(false);
+        expect(savedLines()).toEqual([[`Saved ${profile}`]]);
+      } finally {
+        error.mockRestore();
+        hanging.closeAllConnections();
+        hanging.close();
+      }
     });
 
     it('still reports the save when the HTML page cannot be written', async () => {
@@ -352,12 +411,20 @@ describe('edit server', () => {
       const changed = profileWithTitle('Changed');
 
       const res = await put(changed);
+      await server.idle();
 
       expect(res.status).toBe(200);
       expect(fs.readFileSync(profile, 'utf-8')).toBe(changed);
       expect(error).toHaveBeenCalledWith(expect.stringMatching(/^Could not regenerate .+missing.+alps\.html: ENOENT/));
       expect(savedLines()).toEqual([[`Saved ${profile}`]]);
       error.mockRestore();
+
+      // Saving the same content again repairs the page once it can be written.
+      fs.mkdirSync(path.join(dir, 'missing'));
+      expect((await put(changed)).status).toBe(200);
+      await server.idle();
+      expect(fs.readFileSync(path.join(dir, 'missing', 'alps.html'), 'utf-8')).toContain('Changed');
+      expect(savedLines()).toHaveLength(1);
     });
   });
 
@@ -415,7 +482,7 @@ describe('edit server', () => {
 
     it('keeps backups in a new private directory', async () => {
       await server.close();
-      await start({ backupDir: undefined });
+      await start({ backupDir: undefined, onReceive: undefined });
 
       expect((await put(profileWithTitle('Changed'))).status).toBe(200);
 
