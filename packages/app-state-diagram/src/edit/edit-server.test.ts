@@ -448,6 +448,8 @@ describe('edit server', () => {
         answer();
         await server.idle();
         error.mockRestore();
+        // An aborted fetch can leave a keep-alive connection that would hold the server open.
+        remote.closeAllConnections();
         remote.close();
       });
 
