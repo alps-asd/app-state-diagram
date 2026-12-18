@@ -281,6 +281,19 @@ describe('edit server', () => {
       expect(fs.statSync(path.join(backupDir, backup)).mode & 0o777).toBe(0o640);
     });
 
+    it('does not rewrite a profile in another encoding saved unedited', async () => {
+      const latin1 = Buffer.concat([Buffer.from('{"alps": {"title": "caf'), Buffer.from([0xe9]), Buffer.from('", "descriptor": [{"id": "Home"}]}}')]);
+      fs.writeFileSync(profile, latin1);
+
+      // What the editor shows and sends back: the bytes read as UTF-8, é as U+FFFD
+      const res = await put(latin1.toString('utf-8'), { 'X-Alps-Base': sha1(latin1) });
+
+      expect(res.status).toBe(200);
+      expect(await json(res)).toEqual({ version: sha1(latin1) });
+      expect(fs.readFileSync(profile).equals(latin1)).toBe(true);
+      expect(backups()).toEqual([]);
+    });
+
     it('saves through a symlink into the file it points to', async () => {
       const target = path.join(dir, 'target.json');
       fs.renameSync(profile, target);

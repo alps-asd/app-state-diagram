@@ -231,7 +231,8 @@ export async function startEditServer(options: EditServerOptions): Promise<EditS
     // Bytes, so that a backup keeps a file in any encoding as it was
     const current = fs.readFileSync(file);
     // Before the base check: a retried save whose answer was lost is already on disk.
-    if (current.equals(Buffer.from(body))) {
+    // As the editor got it: a file not in UTF-8 saved unedited is not rewritten either.
+    if (current.toString('utf-8') === body) {
       sendJson(res, 200, { version: sha1(current) });
       // Saving the same content again repairs a page that could not be regenerated.
       regenerate(body);
