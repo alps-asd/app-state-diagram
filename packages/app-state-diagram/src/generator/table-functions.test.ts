@@ -141,6 +141,17 @@ describe('descriptor2table', () => {
     expect(rowOf(html, 'longDef')).toContain(`data-full="${longUrl}"`);
   });
 
+  it('keeps a quote in a def or rt inside the link it makes', () => {
+    const quoted = descriptor2table([
+      { id: 'a', def: 'https://x/"><img src=x onerror=alert(1)>' },
+      { id: 'b', type: 'safe', rt: '#a"><img src=x onerror=alert(1)>' },
+    ]);
+
+    expect(quoted).not.toContain('<img');
+    expect(rowOf(quoted, 'a')).toContain('<a href="https://x/&quot;&gt;&lt;img src=x onerror=alert(1)&gt;" target="_blank">');
+    expect(rowOf(quoted, 'b')).toContain('<a href="##a&quot;&gt;&lt;img src=x onerror=alert(1)&gt;">');
+  });
+
   it('shows a def that is not a URL as plain text', () => {
     expect(rowOf(html, 'plainDef')).toContain('<span class="meta-tag def-tag">plain-def</span>');
   });

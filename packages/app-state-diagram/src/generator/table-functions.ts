@@ -58,7 +58,7 @@ function createMetaItem(
       displayValue = displayValue.substring(0, 27) + '...';
     }
 
-    valueHtml = `<a href="${url}"${targetBlank}>${escapeHtml(displayValue)}</a>`;
+    valueHtml = `<a href="${escapeHtml(url)}"${targetBlank}>${escapeHtml(displayValue)}</a>`;
   }
 
   if (value.length > 140) {
