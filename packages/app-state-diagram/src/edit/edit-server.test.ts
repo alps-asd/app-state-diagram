@@ -2,6 +2,7 @@ import * as crypto from 'crypto';
 import { once } from 'events';
 import * as fs from 'fs';
 import * as http from 'http';
+import { AddressInfo } from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { setTimeout } from 'timers/promises';
@@ -431,6 +432,24 @@ describe('edit server', () => {
         startEditServer({ profile, editorDir, host: '127.0.0.1', port: Number(port), html: { enable3d: false } })
       ).rejects.toThrow('EADDRINUSE');
       expect(fs.readdirSync(os.tmpdir())).toEqual([]);
+    });
+
+    it('frees its port when the backup directory cannot be made', async () => {
+      const probe = http.createServer().listen(0, '127.0.0.1');
+      await once(probe, 'listening');
+      const { port } = probe.address() as AddressInfo;
+      probe.close();
+      await once(probe, 'close');
+      tmpdir.mockReturnValue(path.join(dir, 'missing'));
+
+      await expect(
+        startEditServer({ profile, editorDir, host: '127.0.0.1', port, html: { enable3d: false } })
+      ).rejects.toThrow('ENOENT');
+
+      const again = http.createServer().listen(port, '127.0.0.1');
+      await once(again, 'listening');
+      again.close();
+      await once(again, 'close');
     });
   });
 

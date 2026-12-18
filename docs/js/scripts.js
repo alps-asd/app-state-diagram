@@ -935,7 +935,9 @@ Happy modeling! Remember, solid semantics supports the long-term evolution of yo
         const compressed = await new Response(
             new Blob([this.editor.getValue()]).stream().pipeThrough(new CompressionStream('deflate-raw'))
         ).arrayBuffer();
-        const url = new URL(window.location.href);
+        const here = new URL(window.location.href);
+        // The asd --edit server shows only its file, so its Share URL opens the public editor.
+        const url = window.ALPS_EDIT ? new URL(here.search, 'https://editor.app-state-diagram.com/') : here;
         url.hash = `profile=${this.uint8ArrayToBase64Url(new Uint8Array(compressed))}`;
         return url.toString();
     }

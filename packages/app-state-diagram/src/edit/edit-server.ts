@@ -264,9 +264,14 @@ export async function startEditServer(options: EditServerOptions): Promise<EditS
   await once(server, 'listening');
   const { port } = server.address() as AddressInfo;
   cookie = `asd_edit_${port}`;
-  // After listening, so a failed start leaves no directory. mkdtemp makes it 0700: backups stay private.
-  backupDir = options.backupDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'asd-edit-'));
   const close = promisify(server.close.bind(server));
+  try {
+    // After listening, so a failed start leaves no directory. mkdtemp makes it 0700: backups stay private.
+    backupDir = options.backupDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'asd-edit-'));
+  } catch (error) {
+    await close();
+    throw error;
+  }
 
   let host = options.host;
   if (isWildcardHost(host)) host = os.hostname();
