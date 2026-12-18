@@ -117,12 +117,11 @@ Options:
           process.exit(1);
         }
         const host = listen[1] ?? listen[2];
-        // realpath catches the profile behind a symlink too; an -o that does not exist yet cannot be it.
-        if (
-          options.output &&
-          fs.existsSync(options.output) &&
-          fs.realpathSync(options.output) === fs.realpathSync(absolutePath)
-        ) {
+        // The same file by any path: the same name, a symlink or a hard link (stat follows symlinks).
+        // An -o that does not exist yet cannot be the profile.
+        const outputStat = options.output ? fs.statSync(options.output, { throwIfNoEntry: false }) : undefined;
+        const profileStat = fs.statSync(absolutePath);
+        if (outputStat && outputStat.dev === profileStat.dev && outputStat.ino === profileStat.ino) {
           console.error('-o must not be the profile being edited');
           process.exit(1);
         }

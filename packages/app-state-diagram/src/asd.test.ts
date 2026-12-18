@@ -230,9 +230,11 @@ describe('asd --edit', () => {
 
   it('refuses -o that is the profile itself or a link to it', () => {
     const link = path.join(dir, 'link.json');
+    const hardLink = path.join(dir, 'hard-link.json');
     fs.symlinkSync(profile, link);
+    fs.linkSync(profile, hardLink);
 
-    for (const output of [profile, path.relative(process.cwd(), profile), link]) {
+    for (const output of [profile, path.relative(process.cwd(), profile), link, hardLink]) {
       const result = run('-o', output);
 
       expect(result.status).toBe(1);
@@ -278,6 +280,17 @@ describe('asd --edit', () => {
     try {
       expect(printed).toContain(`Editing ${profile} at http://${os.hostname()}:`);
       expect(printed).toContain("Listening on all of this machine's addresses (0.0.0.0)");
+    } finally {
+      stop();
+    }
+  });
+
+  it('accepts -o that is another existing file', async () => {
+    const page = path.join(dir, 'page.html');
+    fs.writeFileSync(page, '');
+    const { printed, stop } = await startEditing('-o', page);
+    try {
+      expect(printed).toContain(`Editing ${profile} at http://127.0.0.1:`);
     } finally {
       stop();
     }
