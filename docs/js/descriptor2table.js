@@ -34,6 +34,20 @@ function isUrl(text) {
 }
 
 /**
+ * Whether a profile's href may become a link: http(s), a relative path or a #fragment.
+ * Others, such as javascript:, would run in the page that shows the profile.
+ * @param {string} href
+ * @returns {boolean}
+ */
+function isLinkable(href) {
+    try {
+        return ['http:', 'https:'].includes(new URL(href, 'http://relative.invalid/').protocol);
+    } catch {
+        return false;
+    }
+}
+
+/**
  * Escape HTML special characters
  * @param {string} text
  * @returns {string}
@@ -61,7 +75,7 @@ function createMetaItem(label, value, cssClass = '', url = '', title = '') {
     let valueHtml = escapeHtml(value);
     const attrs = [];
 
-    if (url) {
+    if (url && isLinkable(url)) {
         let displayValue = value;
         let targetBlank = '';
 
@@ -386,6 +400,7 @@ function generateLinksHtml(links) {
 
     const items = links.map(link => {
         const label = link.title || link.rel;
+        if (!isLinkable(link.href)) return `<li>${escapeHtml(label)}</li>`;
         return `<li><a rel="${escapeHtml(link.rel)}" href="${escapeHtml(link.href)}">${escapeHtml(label)}</a></li>`;
     }).join('\n');
 

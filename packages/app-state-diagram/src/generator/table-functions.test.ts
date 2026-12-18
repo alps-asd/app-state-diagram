@@ -152,6 +152,14 @@ describe('descriptor2table', () => {
     expect(rowOf(quoted, 'b')).toContain('<a href="##a&quot;&gt;&lt;img src=x onerror=alert(1)&gt;">');
   });
 
+  it('shows a def with a scheme other than http(s) as text, not as a link', () => {
+    const defs = descriptor2table([{ id: 'a', def: 'javascript:alert(1)' }, { id: 'b', def: 'urn:isbn:0451450523' }]);
+
+    expect(rowOf(defs, 'a')).toContain('<span class="meta-tag def-tag">javascript:alert(1)</span>');
+    expect(rowOf(defs, 'b')).toContain('<span class="meta-tag def-tag">urn:isbn:0451450523</span>');
+    expect(defs).not.toContain('<a href="javascript');
+  });
+
   it('shows a def that is not a URL as plain text', () => {
     expect(rowOf(html, 'plainDef')).toContain('<span class="meta-tag def-tag">plain-def</span>');
   });
@@ -268,6 +276,19 @@ describe('links', () => {
       ])
     ).toBe(
       '<h2>Links</h2>\n<ul>\n<li><a rel="tag" href="tags.html">Vocabulary</a></li>\n<li><a rel="a&lt;b" href="x&quot;y">a&lt;b</a></li>\n</ul>'
+    );
+  });
+
+  it('links only http(s), relative and fragment hrefs, and shows the others as text', () => {
+    const html = generateLinksHtml([
+      { rel: 'a', href: 'https://example.com/', title: 'Web' },
+      { rel: 'b', href: '#top', title: 'Top' },
+      { rel: 'c', href: ' JavaScript:alert(1)', title: 'Script' },
+      { rel: 'd', href: 'http://[broken', title: 'Broken' },
+    ]);
+
+    expect(html).toBe(
+      '<h2>Links</h2>\n<ul>\n<li><a rel="a" href="https://example.com/">Web</a></li>\n<li><a rel="b" href="#top">Top</a></li>\n<li>Script</li>\n<li>Broken</li>\n</ul>'
     );
   });
 });
