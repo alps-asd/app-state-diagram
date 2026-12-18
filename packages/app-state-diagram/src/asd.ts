@@ -119,8 +119,9 @@ Options:
         const host = listen[1] ?? listen[2];
         // The same file by any path: the same name, a symlink or a hard link (stat follows symlinks).
         // An -o that does not exist yet cannot be the profile.
-        const outputStat = options.output ? fs.statSync(options.output, { throwIfNoEntry: false }) : undefined;
-        const profileStat = fs.statSync(absolutePath);
+        // BigInt: large inode numbers (Windows file indexes) do not fit a Number exactly.
+        const outputStat = options.output ? fs.statSync(options.output, { bigint: true, throwIfNoEntry: false }) : undefined;
+        const profileStat = fs.statSync(absolutePath, { bigint: true });
         if (outputStat && outputStat.dev === profileStat.dev && outputStat.ino === profileStat.ino) {
           console.error('-o must not be the profile being edited');
           process.exit(1);
