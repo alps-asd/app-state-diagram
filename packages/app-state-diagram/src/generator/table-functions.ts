@@ -21,9 +21,12 @@ export function isUrl(text: string): boolean {
 
 /**
  * Whether a profile's href may become a link: http(s), a relative path or a #fragment.
- * Others, such as javascript:, would run in the page that shows the profile.
+ * Others, such as javascript:, would run in the page that shows the profile, and one starting
+ * with // or \ takes the page's own scheme to another host (file://host/... in a local page).
  */
 function isLinkable(href: string): boolean {
+  // As the URL parser reads it: tabs and newlines dropped, leading spaces and controls trimmed
+  if (/^[\u0000-\u0020]*(\\|\/[\\/])/.test(href.replace(/[\t\n\r]/g, ''))) return false;
   try {
     return ['http:', 'https:'].includes(new URL(href, 'http://relative.invalid/').protocol);
   } catch {

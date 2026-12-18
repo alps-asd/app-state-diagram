@@ -291,4 +291,12 @@ describe('links', () => {
       '<h2>Links</h2>\n<ul>\n<li><a rel="a" href="https://example.com/">Web</a></li>\n<li><a rel="b" href="#top">Top</a></li>\n<li>Script</li>\n<li>Broken</li>\n</ul>'
     );
   });
+
+  it("shows an href that leaves for another host with the page's own scheme as text", () => {
+    const hrefs = ['//evil.example/x', '/\\evil.example/x', '\\\\evil.example\\x', '\\x', ' //evil.example', '/\t/evil.example'];
+    const html = generateLinksHtml(hrefs.map((href, i) => ({ rel: `r${i}`, href, title: `T${i}` })));
+
+    expect(html).not.toContain('<a ');
+    expect(generateLinksHtml([{ rel: 'p', href: '/docs/x.html', title: 'Path' }])).toContain('<a rel="p" href="/docs/x.html">');
+  });
 });
