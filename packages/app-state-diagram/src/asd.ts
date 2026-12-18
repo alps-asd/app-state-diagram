@@ -16,7 +16,7 @@ import { getDescriptorIdsByTags } from './graph';
 import { generateHtmlDocument } from './generator/html-document';
 import { FileResolver } from './resolver/file-resolver';
 import { startWatch } from './watch';
-import { startEditServer } from './edit/edit-server';
+import { isWildcardHost, startEditServer } from './edit/edit-server';
 import { AlpsValidator } from './validator';
 import { AlpsMerger } from './merger';
 import { version } from '../package.json';
@@ -106,12 +106,17 @@ Options:
           console.error('--edit does not work with --watch, --echo, --validate, --tag or -f other than html');
           process.exit(1);
         }
-        // An IPv6 host comes in brackets: [::1]:8080
-        const listen = /^(?:\[(.+)\]|(.+)):(\d+)$/.exec(options.listen);
-        if (!listen || Number(listen[3]) > 65535) {
-          console.error('--listen takes host:port, e.g. 127.0.0.1:8080');
+        if (program.getOptionValueSource('port') === 'cli') {
+          console.error('--port is the CDP port of --watch; give --edit its address with --listen host:port');
           process.exit(1);
         }
+        // An IPv6 host comes in brackets: [::1]:8080
+        const listen = /^(?:\[(.+)\]|([^:]+)):(\d+)$/.exec(options.listen);
+        if (!listen || Number(listen[3]) > 65535) {
+          console.error('--listen takes host:port, e.g. 127.0.0.1:8080 or [::1]:8080');
+          process.exit(1);
+        }
+        const host = listen[1] ?? listen[2];
         // realpath catches the profile behind a symlink too; an -o that does not exist yet cannot be it.
         if (
           options.output &&
@@ -124,12 +129,15 @@ Options:
         const server = await startEditServer({
           profile: inputFile,
           editorDir: path.join(__dirname, 'editor'),
-          host: listen[1] ?? listen[2],
+          host,
           port: Number(listen[3]),
           output: options.output,
           html: htmlOptions,
         });
         console.log(`Editing ${inputFile} at ${server.url}`);
+        if (isWildcardHost(host)) {
+          console.log(`Listening on all of this machine's addresses (${host}); if the name does not resolve, use one of them instead.`);
+        }
         console.log(`Backups: ${server.backupDir}`);
         console.log('Press Ctrl+C to stop.');
         return;

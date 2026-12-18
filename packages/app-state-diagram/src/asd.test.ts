@@ -214,11 +214,18 @@ describe('asd --edit', () => {
     }
   );
 
-  it('rejects --listen without a port', () => {
-    const result = run('--listen', 'localhost');
+  it.each([['localhost'], ['::1:8080'], ['::1']])('rejects --listen %s', (listen) => {
+    const result = run('--listen', listen);
 
     expect(result.status).toBe(1);
-    expect(result.stderr).toBe('--listen takes host:port, e.g. 127.0.0.1:8080\n');
+    expect(result.stderr).toBe('--listen takes host:port, e.g. 127.0.0.1:8080 or [::1]:8080\n');
+  });
+
+  it('rejects --port, which belongs to --watch', () => {
+    const result = run('--port', '8080');
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe('--port is the CDP port of --watch; give --edit its address with --listen host:port\n');
   });
 
   it('refuses -o that is the profile itself or a link to it', () => {
@@ -261,6 +268,16 @@ describe('asd --edit', () => {
       expect(await page.text()).toContain('window.ALPS_INITIAL_CONTENT');
       expect(await script.text()).toContain("this.saveButton.id = 'saveButton'");
       expect(path.dirname(backups)).toBe(os.tmpdir());
+    } finally {
+      stop();
+    }
+  });
+
+  it('names the machine when listening on all its addresses', async () => {
+    const { printed, stop } = await startEditing('--listen', '0.0.0.0:0');
+    try {
+      expect(printed).toContain(`Editing ${profile} at http://${os.hostname()}:`);
+      expect(printed).toContain("Listening on all of this machine's addresses (0.0.0.0)");
     } finally {
       stop();
     }

@@ -87,8 +87,9 @@ describe('edit server', () => {
 
       expect(res.status).toBe(200);
       expect(res.headers.get('cache-control')).toBe('no-store');
+      const { port, searchParams } = new URL(server.url);
       expect(res.headers.get('set-cookie')).toBe(
-        `asd_edit=${new URL(server.url).searchParams.get('token')}; HttpOnly; SameSite=Strict; Path=/`
+        `asd_edit_${port}=${searchParams.get('token')}; HttpOnly; SameSite=Strict; Path=/`
       );
       expect(html).toContain(
         `window.ALPS_INITIAL_CONTENT = ${JSON.stringify(content).replace(/</g, '\\u003c')};`
@@ -102,6 +103,25 @@ describe('edit server', () => {
 
       expect(res.status).toBe(200);
       expect(await res.text()).toContain('window.ALPS_INITIAL_CONTENT');
+    });
+
+    it('keeps two servers on one host apart, as a browser sends both cookies to both', async () => {
+      const first = server;
+      const firstCookie = await cookieOf();
+      await start();
+      const jar = `${firstCookie}; ${await cookieOf()}`;
+      try {
+        const saveFirst = await fetch(`${new URL(first.url).origin}/profile`, {
+          method: 'PUT',
+          headers: { Origin: new URL(first.url).origin, Cookie: jar, 'X-Alps-Base': sha1(profileWithTitle('Shop')) },
+          body: profileWithTitle('First'),
+        });
+
+        expect(saveFirst.status).toBe(200);
+        expect((await put(profileWithTitle('Second'), { Cookie: jar })).status).toBe(200);
+      } finally {
+        await first.close();
+      }
     });
   });
 
@@ -121,9 +141,14 @@ describe('edit server', () => {
     });
 
     it('serves nothing outside the editor directory, missing or of another type', async () => {
-      for (const asset of ['/js/..%2f..%2fpackage.json', '/js/missing.js', '/CNAME', '/js', '/%zz']) {
-        expect([asset, (await fetch(`${origin}${asset}`)).status]).toEqual([asset, 404]);
+      const error = jest.spyOn(console, 'error');
+      for (const asset of ['/js/..%2f..%2fpackage.json', '/js/missing.js', '/CNAME', '/js', '/%zz', '/js/a%00.js', '/js/scripts.js/x', '//']) {
+        const res = await fetch(`${origin}${asset}`);
+
+        expect([asset, res.status, await res.text()]).toEqual([asset, 404, 'Not found\n']);
       }
+      expect(error).not.toHaveBeenCalled();
+      error.mockRestore();
     });
 
     it('allows only reading', async () => {
@@ -144,8 +169,17 @@ describe('edit server', () => {
       const changed = profileWithTitle('Changed');
 
       expect((await put(changed, { Cookie: '' })).status).toBe(403);
-      expect((await put(changed, { Origin: 'http://evil.example' })).status).toBe(403);
+      expect((await put(changed, { Cookie: (await cookieOf()).replace(/=/, '_0=') })).status).toBe(403);
+      for (const other of ['http://evil.example', 'null', '']) {
+        expect([other, (await put(changed, { Origin: other })).status]).toEqual([other, 403]);
+      }
       expect(fs.readFileSync(profile, 'utf-8')).toBe(original);
+    });
+
+    it('accepts the page served over https by a proxy in front', async () => {
+      const res = await put(profileWithTitle('Proxied'), { Origin: `https://${new URL(origin).host}` });
+
+      expect(res.status).toBe(200);
     });
 
     it('refuses a save based on an older version of the file', async () => {
@@ -183,6 +217,42 @@ describe('edit server', () => {
       expect(await json(res)).toEqual({ version: sha1(original) });
       expect(backups()).toEqual([]);
       expect(savedLines()).toEqual([]);
+    });
+
+    it('answers a retried save whose answer was lost as saved', async () => {
+      const changed = profileWithTitle('Changed');
+      const headers = { 'X-Alps-Base': sha1(original) };
+      await put(changed, headers);
+
+      const retried = await put(changed, headers);
+
+      expect(retried.status).toBe(200);
+      expect(await json(retried)).toEqual({ version: sha1(changed) });
+      expect(backups()).toHaveLength(1);
+    });
+
+    it('saves through a symlink into the file it points to', async () => {
+      const target = path.join(dir, 'target.json');
+      fs.renameSync(profile, target);
+      fs.symlinkSync(target, profile);
+      const changed = profileWithTitle('Changed');
+
+      expect((await put(changed)).status).toBe(200);
+      expect(fs.lstatSync(profile).isSymbolicLink()).toBe(true);
+      expect(fs.readFileSync(target, 'utf-8')).toBe(changed);
+      expect(backups().map((name) => fs.readFileSync(path.join(backupDir, name), 'utf-8'))).toEqual([original]);
+    });
+
+    it('keeps the permissions of the profile, also those the umask would drop', async () => {
+      fs.chmodSync(profile, 0o666);
+      const umask = process.umask(0o022);
+      try {
+        expect((await put(profileWithTitle('Changed'))).status).toBe(200);
+      } finally {
+        process.umask(umask);
+      }
+
+      expect(fs.statSync(profile).mode & 0o777).toBe(0o666);
     });
 
     it('writes the profile, keeps the previous one and reports the save', async () => {
@@ -228,6 +298,7 @@ describe('edit server', () => {
       const elsewhere = profileWithTitle('Elsewhere');
 
       req.write(changed.slice(0, 10));
+      // The server exposes no event for "headers in, body pending"; give it a moment to start reading.
       await setTimeout(50);
       fs.writeFileSync(profile, elsewhere);
       req.end(changed.slice(10));
@@ -236,6 +307,25 @@ describe('edit server', () => {
 
       expect(res.statusCode).toBe(409);
       expect(fs.readFileSync(profile, 'utf-8')).toBe(elsewhere);
+    });
+
+    it('saves while another save is still sending its body', async () => {
+      const stalled = http.request(`${origin}/profile`, {
+        method: 'PUT',
+        headers: { Origin: origin, Cookie: await cookieOf(), 'X-Alps-Base': sha1(original) },
+      });
+      const stalledResponse = once(stalled, 'response');
+      const late = profileWithTitle('Late');
+      stalled.write(late.slice(0, 10));
+      // The server exposes no event for "headers in, body pending"; give it a moment to start reading.
+      await setTimeout(50);
+
+      expect((await put(profileWithTitle('Quick'))).status).toBe(200);
+
+      stalled.end(late.slice(10));
+      const [res] = (await stalledResponse) as [http.IncomingMessage];
+      res.resume();
+      expect(res.statusCode).toBe(409);
     });
 
     it('saves an XML profile', async () => {
@@ -270,8 +360,9 @@ describe('edit server', () => {
     });
   });
 
-  it('answers 500 while the profile is gone, and saves again once it is back', async () => {
+  it('answers 500 without details while the profile is gone, and saves again once it is back', async () => {
     const cookie = await cookieOf();
+    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     fs.rmSync(profile);
 
     const page = await fetch(server.url);
@@ -282,34 +373,54 @@ describe('edit server', () => {
     });
 
     expect(page.status).toBe(500);
-    expect((await json(page)).error).toContain('ENOENT');
     expect(saved.status).toBe(500);
+    expect(await page.text()).not.toContain(dir);
+    expect(error).toHaveBeenCalledWith(expect.stringMatching(/^asd --edit: ENOENT.+alps\.json/));
+    error.mockRestore();
 
     fs.writeFileSync(profile, profileWithTitle('Shop'));
     expect((await put(profileWithTitle('Back'))).status).toBe(200);
   });
 
-  it('fails to start on a port in use', async () => {
-    const { port } = new URL(server.url);
+  describe('without a backup directory given', () => {
+    let tmpdir: jest.SpyInstance;
 
-    await expect(
-      startEditServer({ profile, editorDir, host: '127.0.0.1', port: Number(port), html: { enable3d: false }, backupDir })
-    ).rejects.toThrow('EADDRINUSE');
-  });
+    // A temp directory of the test's own, so it sees every directory the server makes.
+    // On the module object itself: the `import * as os` namespace above has read-only getters.
+    beforeEach(() => {
+      fs.mkdirSync(path.join(dir, 'tmp'));
+      tmpdir = jest.spyOn(require('os') as typeof os, 'tmpdir').mockReturnValue(path.join(dir, 'tmp'));
+    });
+    afterEach(() => tmpdir.mockRestore());
 
-  it('keeps backups in a new private directory when none is given', async () => {
-    await server.close();
-    await start({ backupDir: undefined });
-    try {
+    it('keeps backups in a new private directory', async () => {
+      await server.close();
+      await start({ backupDir: undefined });
+
       expect((await put(profileWithTitle('Changed'))).status).toBe(200);
 
       expect(path.dirname(server.backupDir)).toBe(os.tmpdir());
       expect(fs.statSync(server.backupDir).mode & 0o777).toBe(0o700);
       const kept = fs.readdirSync(server.backupDir).map((name) => fs.readFileSync(path.join(server.backupDir, name), 'utf-8'));
       expect(kept).toEqual([profileWithTitle('Shop')]);
-    } finally {
-      fs.rmSync(server.backupDir, { recursive: true, force: true });
-    }
+    });
+
+    it('fails to start on a port in use and leaves no directory', async () => {
+      const { port } = new URL(server.url);
+
+      await expect(
+        startEditServer({ profile, editorDir, host: '127.0.0.1', port: Number(port), html: { enable3d: false } })
+      ).rejects.toThrow('EADDRINUSE');
+      expect(fs.readdirSync(os.tmpdir())).toEqual([]);
+    });
+  });
+
+  it('names the machine in the URL when listening on all its addresses', async () => {
+    await server.close();
+    await start({ host: '0.0.0.0' });
+
+    expect(server.url).toMatch(new RegExp(`^http://${os.hostname().replace(/\./g, '\\.')}:\\d+/\\?token=[0-9a-f]{32}$`));
+    expect((await fetch(`http://127.0.0.1:${new URL(server.url).port}/`)).status).toBe(403);
   });
 
   it('puts an IPv6 host in brackets in the URL', async () => {

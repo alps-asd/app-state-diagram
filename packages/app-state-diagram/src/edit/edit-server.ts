@@ -37,7 +37,6 @@ export interface EditServer {
   close(): Promise<void>;
 }
 
-const COOKIE = 'asd_edit';
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
 const CONTENT_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -49,6 +48,11 @@ const CONTENT_TYPES: Record<string, string> = {
   '.ico': 'image/x-icon',
 };
 
+/** A host that listens on every address of the machine, so it is no address to open. */
+export function isWildcardHost(host: string): boolean {
+  return host === '0.0.0.0' || host === '::';
+}
+
 const sha1 = (text: string): string => crypto.createHash('sha1').update(text).digest('hex');
 
 // Hashing first gives timingSafeEqual inputs of equal length.
@@ -56,12 +60,21 @@ const digest = (text: string): Buffer => crypto.createHash('sha256').update(text
 const matchesToken = (given: string | null | undefined, token: string): boolean =>
   given != null && crypto.timingSafeEqual(digest(given), digest(token));
 
-function readCookie(req: http.IncomingMessage): string | undefined {
+function readCookie(req: http.IncomingMessage, cookie: string): string | undefined {
   for (const pair of (req.headers.cookie ?? '').split(';')) {
     const [name, ...value] = pair.trim().split('=');
-    if (name === COOKIE) return value.join('=');
+    if (name === cookie) return value.join('=');
   }
   return undefined;
+}
+
+/** Compares hosts only, so a TLS proxy in front (https://) passes too. */
+function isSameOrigin(req: http.IncomingMessage): boolean {
+  try {
+    return new URL(req.headers.origin!).host === req.headers.host;
+  } catch {
+    return false;
+  }
 }
 
 function send(
@@ -77,6 +90,8 @@ function send(
 
 const sendJson = (res: http.ServerResponse, status: number, data: object): void =>
   send(res, status, 'application/json; charset=utf-8', JSON.stringify(data));
+
+const notFound = (res: http.ServerResponse): void => send(res, 404, 'text/plain; charset=utf-8', 'Not found\n');
 
 /** Resolves to null when the body is over the limit; the rest is read and dropped. */
 async function readBody(req: http.IncomingMessage): Promise<string | null> {
@@ -105,14 +120,15 @@ export async function startEditServer(options: EditServerOptions): Promise<EditS
   const { profile, output } = options;
   const editorDir = path.resolve(options.editorDir);
   const indexHtml = fs.readFileSync(path.join(editorDir, 'index.html'), 'utf-8');
-  // mkdtemp makes it 0700: backups stay private on a shared machine.
-  const backupDir = options.backupDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'asd-edit-'));
   const token = crypto.randomBytes(16).toString('hex');
-  // One save at a time, so each one checks its base against what the previous one wrote.
-  let saving: Promise<void> = Promise.resolve();
+  // Per port, so that two asd --edit on one host do not replace each other's cookie.
+  let cookie = '';
+  let backupDir = '';
+  // One write at a time, so each one checks its base against what the previous one wrote.
+  let writing: Promise<void> = Promise.resolve();
 
   function serveEditor(req: http.IncomingMessage, res: http.ServerResponse, url: URL): void {
-    if (!matchesToken(url.searchParams.get('token'), token) && !matchesToken(readCookie(req), token)) {
+    if (!matchesToken(url.searchParams.get('token'), token) && !matchesToken(readCookie(req, cookie), token)) {
       send(res, 403, 'text/plain; charset=utf-8', 'Open the editor from the URL that asd --edit printed.\n');
       return;
     }
@@ -121,7 +137,7 @@ export async function startEditServer(options: EditServerOptions): Promise<EditS
       `<script>window.ALPS_INITIAL_CONTENT = ${JSON.stringify(content).replace(/</g, '\\u003c')};` +
       ` window.ALPS_EDIT = { version: "${sha1(content)}" };</script>\n`;
     send(res, 200, CONTENT_TYPES['.html'], indexHtml.replace('</head>', () => `${boot}</head>`), {
-      'Set-Cookie': `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/`,
+      'Set-Cookie': `${cookie}=${token}; HttpOnly; SameSite=Strict; Path=/`,
     });
   }
 
@@ -129,41 +145,48 @@ export async function startEditServer(options: EditServerOptions): Promise<EditS
     let file: string;
     try {
       file = path.join(editorDir, decodeURIComponent(pathname));
+      // statSync throws on a NUL byte or a file used as a directory as well as on a missing file.
+      if (!file.startsWith(editorDir + path.sep) || !CONTENT_TYPES[path.extname(file)] || !fs.statSync(file).isFile()) {
+        notFound(res);
+        return;
+      }
     } catch {
-      send(res, 404, 'text/plain; charset=utf-8', 'Not found\n');
+      notFound(res);
       return;
     }
-    const type = CONTENT_TYPES[path.extname(file)];
-    if (!file.startsWith(editorDir + path.sep) || !type || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
-      send(res, 404, 'text/plain; charset=utf-8', 'Not found\n');
-      return;
-    }
-    send(res, 200, type, fs.readFileSync(file));
+    send(res, 200, CONTENT_TYPES[path.extname(file)], fs.readFileSync(file));
   }
 
-  async function save(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    if (req.headers.origin !== `http://${req.headers.host}` || !matchesToken(readCookie(req), token)) {
+  /** Checks the request and reads the profile it carries; null when it has answered already. */
+  async function receive(req: http.IncomingMessage, res: http.ServerResponse): Promise<string | null> {
+    if (!isSameOrigin(req) || !matchesToken(readCookie(req, cookie), token)) {
       sendJson(res, 403, { error: 'Open the editor from the URL that asd --edit printed, then save again.' });
-      return;
+      return null;
     }
     const body = await readBody(req);
     if (body === null) {
       sendJson(res, 413, { error: `The profile is larger than ${MAX_BODY_BYTES / 1024 / 1024} MB.` });
-      return;
+      return null;
     }
     const errors = findErrors(body);
     if (errors !== null) {
       sendJson(res, 422, { error: errors });
-      return;
+      return null;
     }
-    // Read last, so that nothing written while the body arrived is overwritten.
-    const current = fs.readFileSync(profile, 'utf-8');
-    if (req.headers['x-alps-base'] !== sha1(current)) {
-      sendJson(res, 409, { error: `${profile} was changed after the editor opened it. Reload the editor.` });
-      return;
-    }
+    return body;
+  }
+
+  async function write(res: http.ServerResponse, body: string, base: string | string[] | undefined): Promise<void> {
+    // The file itself, so that a symlinked profile stays a link to the saved file.
+    const file = fs.realpathSync(profile);
+    const current = fs.readFileSync(file, 'utf-8');
+    // Before the base check: a retried save whose answer was lost is already on disk.
     if (body === current) {
       sendJson(res, 200, { version: sha1(current) });
+      return;
+    }
+    if (base !== sha1(current)) {
+      sendJson(res, 409, { error: `${profile} was changed after the editor opened it. Reload the editor.` });
       return;
     }
 
@@ -173,11 +196,14 @@ export async function startEditServer(options: EditServerOptions): Promise<EditS
       backupDir,
       `${path.basename(profile, ext)}-${stamp}-${crypto.randomBytes(3).toString('hex')}${ext}`
     );
-    fs.copyFileSync(profile, backup, fs.constants.COPYFILE_EXCL);
+    fs.copyFileSync(file, backup, fs.constants.COPYFILE_EXCL);
 
-    const temp = path.join(path.dirname(profile), `.${path.basename(profile)}.${crypto.randomBytes(4).toString('hex')}.tmp`);
-    fs.writeFileSync(temp, body, { mode: fs.statSync(profile).mode });
-    fs.renameSync(temp, profile);
+    const temp = path.join(path.dirname(file), `.${path.basename(file)}.${crypto.randomBytes(4).toString('hex')}.tmp`);
+    const mode = fs.statSync(file).mode & 0o7777;
+    fs.writeFileSync(temp, body, { mode });
+    // writeFileSync's mode goes through the umask; the saved file keeps the profile's own.
+    fs.chmodSync(temp, mode);
+    fs.renameSync(temp, file);
 
     if (output) {
       // The profile is saved already; a failed page must not report the save as failed.
@@ -192,14 +218,23 @@ export async function startEditServer(options: EditServerOptions): Promise<EditS
   }
 
   async function handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    const url = new URL(req.url!, 'http://localhost');
+    let url: URL;
+    try {
+      url = new URL(req.url!, 'http://localhost');
+    } catch {
+      notFound(res);
+      return;
+    }
     if (url.pathname === '/profile') {
       if (req.method !== 'PUT') {
         send(res, 405, 'text/plain; charset=utf-8', 'Method not allowed\n', { Allow: 'PUT' });
         return;
       }
-      const run = saving.then(() => save(req, res));
-      saving = run.catch(() => undefined);
+      // Outside the queue: a client that stalls sending its body holds up no other save.
+      const body = await receive(req, res);
+      if (body === null) return;
+      const run = writing.then(() => write(res, body, req.headers['x-alps-base']));
+      writing = run.catch(() => undefined);
       return run;
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -214,14 +249,23 @@ export async function startEditServer(options: EditServerOptions): Promise<EditS
   }
 
   const server = http.createServer((req, res) => {
-    handle(req, res).catch((error: Error) => sendJson(res, 500, { error: error.message }));
+    handle(req, res).catch((error: Error) => {
+      // The message can hold local paths; it stays in the terminal.
+      console.error(`asd --edit: ${error.message}`);
+      sendJson(res, 500, { error: 'The server could not do this; see the asd --edit output.' });
+    });
   });
   server.listen(options.port, options.host);
   await once(server, 'listening');
   const { port } = server.address() as AddressInfo;
+  cookie = `asd_edit_${port}`;
+  // After listening, so a failed start leaves no directory. mkdtemp makes it 0700: backups stay private.
+  backupDir = options.backupDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'asd-edit-'));
   const close = promisify(server.close.bind(server));
 
-  const host = options.host.includes(':') ? `[${options.host}]` : options.host;
+  let host = options.host;
+  if (isWildcardHost(host)) host = os.hostname();
+  else if (host.includes(':')) host = `[${host}]`;
 
   return {
     url: `http://${host}:${port}/?token=${token}`,
