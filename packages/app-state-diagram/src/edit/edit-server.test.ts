@@ -6,10 +6,11 @@ import { AddressInfo } from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { setTimeout } from 'timers/promises';
+import type * as HtmlDocument from '../generator/html-document';
 import { EditServer, EditServerOptions, startEditServer } from './edit-server';
 
 const editorDir = path.resolve(__dirname, '../../../../docs');
-const sha1 = (text: string): string => crypto.createHash('sha1').update(text).digest('hex');
+const sha1 = (data: string | Buffer): string => crypto.createHash('sha1').update(data).digest('hex');
 const json = async (res: Response): Promise<Record<string, string>> => (await res.json()) as Record<string, string>;
 const profileWithTitle = (title: string): string =>
   JSON.stringify({ alps: { title, descriptor: [{ id: 'Home' }, { id: 'goHome', type: 'safe', rt: '#Home' }] } }, null, 2);
@@ -266,6 +267,20 @@ describe('edit server', () => {
       expect(backups()).toHaveLength(1);
     });
 
+    it('keeps the bytes and the mode of a profile in another encoding in its backup', async () => {
+      const latin1 = Buffer.concat([Buffer.from('{"alps": {"title": "caf'), Buffer.from([0xe9]), Buffer.from('", "descriptor": [{"id": "Home"}]}}')]);
+      fs.writeFileSync(profile, latin1);
+      fs.chmodSync(profile, 0o640);
+      const page = await (await fetch(server.url)).text();
+      const version = /version: "([0-9a-f]{40})"/.exec(page)![1];
+
+      expect(version).toBe(sha1(latin1));
+      expect((await put(profileWithTitle('café'), { 'X-Alps-Base': version })).status).toBe(200);
+      const [backup] = backups();
+      expect(fs.readFileSync(path.join(backupDir, backup)).equals(latin1)).toBe(true);
+      expect(fs.statSync(path.join(backupDir, backup)).mode & 0o777).toBe(0o640);
+    });
+
     it('saves through a symlink into the file it points to', async () => {
       const target = path.join(dir, 'target.json');
       fs.renameSync(profile, target);
@@ -379,29 +394,116 @@ describe('edit server', () => {
       expect(fs.readFileSync(output, 'utf-8')).toContain('Regenerated');
     });
 
-    it('answers before the page is done, and gives up on a page that takes too long', async () => {
-      const hanging = http.createServer(() => undefined).listen(0, '127.0.0.1');
-      await once(hanging, 'listening');
-      const remote = `http://127.0.0.1:${(hanging.address() as AddressInfo).port}/common.json`;
-      await server.close();
-      const output = path.join(dir, 'alps.html');
-      await start({ output, htmlTimeoutMs: 100 });
-      const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-      const changed = JSON.stringify({ alps: { title: 'Slow', descriptor: [{ id: 'Home', descriptor: [{ href: `${remote}#id` }] }] } });
-      try {
-        expect((await put(changed)).status).toBe(200);
-        expect(savedLines()).toEqual([]);
+    describe('with a page that waits for a remote href', () => {
+      const output = (): string => path.join(dir, 'alps.html');
+      const remoteProfile = { alps: { descriptor: [{ id: 'id' }] } };
+      let remote: http.Server;
+      let held: http.ServerResponse[];
+      let answering: boolean;
+      let fetched: number;
+      let firstFetch: Promise<void>;
+      let error: jest.SpyInstance;
 
+      /** A profile whose page needs the remote profile, titled so its page can be told apart */
+      const slowProfile = (title: string): string =>
+        JSON.stringify({ alps: { title, descriptor: [{ id: 'Home', descriptor: [{ href: `${remoteUrl()}#id` }] }] } });
+      const remoteUrl = (): string => `http://127.0.0.1:${(remote.address() as AddressInfo).port}/remote.json`;
+      const answer = (): void => {
+        answering = true;
+        held.splice(0).forEach((res) => res.end(JSON.stringify(remoteProfile)));
+      };
+
+      beforeEach(async () => {
+        held = [];
+        answering = false;
+        fetched = 0;
+        let fetchedFirst: () => void;
+        firstFetch = new Promise((resolve) => {
+          fetchedFirst = resolve;
+        });
+        remote = http.createServer((_req, res) => {
+          fetched++;
+          fetchedFirst();
+          if (answering) res.end(JSON.stringify(remoteProfile));
+          else held.push(res);
+        });
+        remote.listen(0, '127.0.0.1');
+        await once(remote, 'listening');
+        error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      });
+      afterEach(async () => {
+        answer();
+        await server.idle();
+        error.mockRestore();
+        remote.close();
+      });
+
+      it('answers saves while the page waits, and makes one more page with the latest content', async () => {
+        await server.close();
+        await start({ output: output() });
+        const first = slowProfile('First');
+
+        expect((await put(first)).status).toBe(200);
+        await firstFetch;
+        const { version } = await json(await put(slowProfile('Second'), { 'X-Alps-Base': sha1(first) }));
+        expect((await put(slowProfile('Third'), { 'X-Alps-Base': version })).status).toBe(200);
+
+        expect(savedLines()).toHaveLength(3);
+        expect(fetched).toBe(1);
+        expect(fs.existsSync(output())).toBe(false);
+
+        answer();
         await server.idle();
 
-        expect(error).toHaveBeenCalledWith(`Gave up regenerating ${output} after 0.1 s; save again to retry.`);
-        expect(fs.existsSync(output)).toBe(false);
-        expect(savedLines()).toEqual([[`Saved ${profile}`]]);
-      } finally {
-        error.mockRestore();
-        hanging.closeAllConnections();
-        hanging.close();
-      }
+        // First's page, then Third's; Second's page is never made
+        expect(fetched).toBe(2);
+        expect(fs.readFileSync(output(), 'utf-8')).toContain('Third');
+        expect(error).not.toHaveBeenCalled();
+      });
+
+      it.each([['done'], ['failed']])('writes and reports nothing of a page it gave up on, %s later', async (outcome) => {
+        // The resolver turns a failed fetch into an unresolved href, so the failure comes from here.
+        // On the module object itself: edit-server reads the export from it on every call.
+        const htmlDocument = require('../generator/html-document') as typeof HtmlDocument;
+        const generate = htmlDocument.generateHtmlDocument;
+        const failLater = jest.spyOn(htmlDocument, 'generateHtmlDocument').mockImplementation(async (...args) => {
+          const html = await generate(...args);
+          if (outcome === 'failed') throw new Error('broken page');
+          return html;
+        });
+        await server.close();
+        await start({ output: output(), htmlTimeoutMs: 100 });
+        let gaveUp: () => void;
+        const givenUp = new Promise<void>((resolve) => {
+          gaveUp = resolve;
+        });
+        error.mockImplementation(() => gaveUp());
+        try {
+          expect((await put(slowProfile('Slow'))).status).toBe(200);
+          await givenUp;
+          answer();
+          await server.idle();
+        } finally {
+          failLater.mockRestore();
+        }
+
+        expect(error.mock.calls).toEqual([[`Gave up regenerating ${output()} after 0.1 s; save again to retry.`]]);
+        expect(fs.existsSync(output())).toBe(false);
+      });
+
+      it('waits for the page when it closes', async () => {
+        await server.close();
+        await start({ output: output() });
+        expect((await put(slowProfile('Closing'))).status).toBe(200);
+        await firstFetch;
+
+        const closing = server.close();
+        answer();
+        await closing;
+
+        expect(fs.readFileSync(output(), 'utf-8')).toContain('Closing');
+        await start();
+      });
     });
 
     it('still reports the save when the HTML page cannot be written', async () => {

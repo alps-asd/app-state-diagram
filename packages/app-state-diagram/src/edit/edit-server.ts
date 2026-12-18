@@ -59,7 +59,8 @@ export function isWildcardHost(host: string): boolean {
   return host === '0.0.0.0' || host === '::';
 }
 
-const sha1 = (text: string): string => crypto.createHash('sha1').update(text).digest('hex');
+// Of the bytes: a string is hashed as UTF-8, the same bytes it is saved as.
+const sha1 = (data: string | Buffer): string => crypto.createHash('sha1').update(data).digest('hex');
 
 // Hashing first gives timingSafeEqual inputs of equal length.
 const digest = (text: string): Buffer => crypto.createHash('sha256').update(text).digest();
@@ -132,16 +133,21 @@ export async function startEditServer(options: EditServerOptions): Promise<EditS
   let backupDir = '';
   // One write at a time, so each one checks its base against what the previous one wrote.
   let writing: Promise<void> = Promise.resolve();
+  // The -o page has a chain of its own, so a slow page holds up no save. One generation at a
+  // time, in save order; saves made meanwhile are coalesced into one run with the latest content.
+  let pages: Promise<void> = Promise.resolve();
+  let nextPage: string | null = null;
+  let generating = false;
 
   function serveEditor(req: http.IncomingMessage, res: http.ServerResponse, url: URL): void {
     if (!matchesToken(url.searchParams.get('token'), token) && !matchesToken(readCookie(req, cookie), token)) {
       send(res, 403, 'text/plain; charset=utf-8', 'Open the editor from the URL that asd --edit printed.\n');
       return;
     }
-    const content = fs.readFileSync(profile, 'utf-8');
+    const bytes = fs.readFileSync(profile);
     const boot =
-      `<script>window.ALPS_INITIAL_CONTENT = ${JSON.stringify(content).replace(/</g, '\\u003c')};` +
-      ` window.ALPS_EDIT = { version: "${sha1(content)}" };</script>\n`;
+      `<script>window.ALPS_INITIAL_CONTENT = ${JSON.stringify(bytes.toString('utf-8')).replace(/</g, '\\u003c')};` +
+      ` window.ALPS_EDIT = { version: "${sha1(bytes)}" };</script>\n`;
     send(res, 200, CONTENT_TYPES['.html'], indexHtml.replace('</head>', () => `${boot}</head>`), {
       'Set-Cookie': `${cookie}=${token}; HttpOnly; SameSite=Strict; Path=/`,
     });
@@ -183,41 +189,52 @@ export async function startEditServer(options: EditServerOptions): Promise<EditS
     return body;
   }
 
-  /** Writes the page for `content` to `output`; gives up after the deadline, so a slow remote href holds no save for long. */
-  async function regenerate(content: string): Promise<void> {
-    if (!output) return;
+  /**
+   * Writes the page for `content` to `output`. Past the deadline it gives up: the page is not
+   * written, even when the generation finishes later. The next one starts once it has settled.
+   */
+  async function generatePage(target: string, content: string): Promise<void> {
     const timeoutMs = options.htmlTimeoutMs ?? 30_000;
-    let timer: NodeJS.Timeout | undefined;
-    const deadline = new Promise<null>((resolve) => {
-      timer = setTimeout(resolve, timeoutMs, null);
-    });
+    let gaveUp = false;
+    const timer = setTimeout(() => {
+      gaveUp = true;
+      console.error(`Gave up regenerating ${target} after ${timeoutMs / 1000} s; save again to retry.`);
+    }, timeoutMs);
     try {
-      // The race also handles a later failure of a page given up on.
-      const html = await Promise.race([
-        generateHtmlDocument(content, path.dirname(path.resolve(profile)), options.html),
-        deadline,
-      ]);
-      if (html === null) {
-        console.error(`Gave up regenerating ${output} after ${timeoutMs / 1000} s; save again to retry.`);
-        return;
-      }
-      fs.writeFileSync(output, html);
+      const html = await generateHtmlDocument(content, path.dirname(path.resolve(profile)), options.html);
+      if (!gaveUp) fs.writeFileSync(target, html);
     } catch (error) {
-      console.error(`Could not regenerate ${output}: ${(error as Error).message}`);
+      if (!gaveUp) console.error(`Could not regenerate ${target}: ${(error as Error).message}`);
     } finally {
       clearTimeout(timer);
     }
   }
 
+  function regenerate(content: string): void {
+    if (!output) return;
+    nextPage = content;
+    if (generating) return;
+    generating = true;
+    pages = (async () => {
+      while (nextPage !== null) {
+        const latest = nextPage;
+        nextPage = null;
+        await generatePage(output, latest);
+      }
+      generating = false;
+    })();
+  }
+
   async function write(res: http.ServerResponse, body: string, base: string | string[] | undefined): Promise<void> {
     // The file itself, so that a symlinked profile stays a link to the saved file.
     const file = fs.realpathSync(profile);
-    const current = fs.readFileSync(file, 'utf-8');
+    // Bytes, so that a backup keeps a file in any encoding as it was
+    const current = fs.readFileSync(file);
     // Before the base check: a retried save whose answer was lost is already on disk.
-    if (body === current) {
+    if (current.equals(Buffer.from(body))) {
       sendJson(res, 200, { version: sha1(current) });
       // Saving the same content again repairs a page that could not be regenerated.
-      await regenerate(body);
+      regenerate(body);
       return;
     }
     if (base !== sha1(current)) {
@@ -231,17 +248,18 @@ export async function startEditServer(options: EditServerOptions): Promise<EditS
       backupDir,
       `${path.basename(profile, ext)}-${stamp}-${crypto.randomBytes(3).toString('hex')}${ext}`
     );
-    // The content the base was checked against, not whatever is on disk by now.
-    fs.writeFileSync(backup, current, { flag: 'wx' });
+    const mode = fs.statSync(file).mode & 0o7777;
+    // The content the base was checked against, not whatever is on disk by now, with the profile's mode.
+    fs.writeFileSync(backup, current, { flag: 'wx', mode });
+    fs.chmodSync(backup, mode);
 
     const temp = path.join(path.dirname(file), `.${path.basename(file)}.${crypto.randomBytes(4).toString('hex')}.tmp`);
-    const mode = fs.statSync(file).mode & 0o7777;
     try {
       fs.writeFileSync(temp, body, { mode });
       // writeFileSync's mode goes through the umask; the saved file keeps the profile's own.
       fs.chmodSync(temp, mode);
       // A last look: a program other than asd may have written the file since it was read.
-      if (fs.readFileSync(file, 'utf-8') !== current) {
+      if (!fs.readFileSync(file).equals(current)) {
         fs.rmSync(temp);
         fs.rmSync(backup);
         sendJson(res, 409, { error: `${profile} was changed while saving. Reload the editor.` });
@@ -253,10 +271,16 @@ export async function startEditServer(options: EditServerOptions): Promise<EditS
       throw error;
     }
 
-    // The profile is saved; the page follows, and a failed page does not make the save fail.
     sendJson(res, 200, { version: sha1(body) });
-    await regenerate(body);
     console.log(`Saved ${profile}`);
+    // The page follows on its own chain; a failed page does not make the save fail.
+    regenerate(body);
+  }
+
+  /** The saves received so far, written, and their page. */
+  async function settled(): Promise<void> {
+    await writing;
+    await pages;
   }
 
   async function handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -317,10 +341,11 @@ export async function startEditServer(options: EditServerOptions): Promise<EditS
   return {
     url: `http://${host}:${port}/?token=${token}`,
     backupDir,
-    idle: () => writing,
+    idle: settled,
     close: async () => {
       server.closeAllConnections();
       await close();
+      await settled();
     },
   };
 }
