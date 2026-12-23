@@ -42,11 +42,13 @@ only; XML profiles use the `link` form.
 
 Each facet is a `<section data-facet="...">` containing a definition list.
 Each tag is a `<dt>` whose `id` is the tag value, followed by a `<dd>`
-description:
+description. A browser does not display an `id`, so a `<dt>` before it shows
+the tag value, linked to the diagram of that tag:
 
 ```html
 <section data-facet="flow">
   <dl>
+    <dt><a href="alps.html?tag=flow-customer-purchase&amp;tagOnly=1&amp;label=title"><code>flow-customer-purchase</code></a></dt>
     <dt id="flow-customer-purchase"
         data-actor="customer"
         data-spans="feature-browse feature-purchase">Customer purchase</dt>
@@ -66,7 +68,17 @@ Conventions:
   Tooling treats *only* `<dt>` ids as tag definitions, so keep ids for other
   purposes off `<dt>` elements. Tag values become URI fragments:
   `tags.html#flow-customer-purchase`.
-- **`<dt>` text content** is the tag's human-readable title.
+- **`<dt>` text content** is the tag's human-readable title. Keep the tag
+  value out of it: tooling displays this text as the title.
+- **A `<dt>` without an `id`** shows the tag value to readers. Tooling
+  ignores it. Place it directly before the `<dt>` that has the `id`, so that
+  the `<dd>` still follows the definition.
+- **The link on the tag value** opens the generated HTML with only that tag
+  shown (`tag=<tag>&tagOnly=1`; `label=title` labels the diagram with
+  titles). Generate it next to the vocabulary: `asd alps.json -o alps.html`.
+  URL-encode the tag value (`feature-c%2B%2B`); a comma separates tags, so a
+  tag that contains one cannot be linked. A tag that no descriptor uses opens
+  the whole diagram.
 - **Data attributes** carry machine-readable relations: flows declare their
   `data-actor` and the features they span via `data-spans` (space-separated
   tag values).
@@ -100,12 +112,14 @@ by prefix.
   <h1>Store Tag Vocabulary</h1>
   <section data-facet="actor">
     <dl>
+      <dt><a href="alps.html?tag=actor-customer&amp;tagOnly=1&amp;label=title"><code>actor-customer</code></a></dt>
       <dt id="actor-customer">Customer</dt>
       <dd>A shopper using the storefront.</dd>
     </dl>
   </section>
   <section data-facet="flow">
     <dl>
+      <dt><a href="alps.html?tag=flow-customer-purchase&amp;tagOnly=1&amp;label=title"><code>flow-customer-purchase</code></a></dt>
       <dt id="flow-customer-purchase" data-actor="customer"
           data-spans="feature-browse feature-purchase">Customer purchase</dt>
       <dd>A customer finds a product and completes an order.
@@ -115,12 +129,15 @@ by prefix.
   </section>
   <section data-facet="feature">
     <dl>
+      <dt><a href="alps.html?tag=feature-browse&amp;tagOnly=1&amp;label=title"><code>feature-browse</code></a></dt>
       <dt id="feature-browse">Browse</dt><dd>Product discovery screens.</dd>
+      <dt><a href="alps.html?tag=feature-purchase&amp;tagOnly=1&amp;label=title"><code>feature-purchase</code></a></dt>
       <dt id="feature-purchase">Purchase</dt><dd>Cart and checkout.</dd>
     </dl>
   </section>
   <section data-facet="domain">
     <dl>
+      <dt><a href="alps.html?tag=checkout&amp;tagOnly=1&amp;label=title"><code>checkout</code></a></dt>
       <dt id="checkout">Checkout</dt><dd>Order placement vocabulary.</dd>
     </dl>
   </section>
