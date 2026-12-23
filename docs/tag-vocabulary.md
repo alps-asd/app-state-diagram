@@ -76,6 +76,9 @@ Conventions:
 - **The link on the tag value** opens the generated HTML with only that tag
   shown (`tag=<tag>&tagOnly=1`; `label=title` labels the diagram with
   titles). Generate it next to the vocabulary: `asd alps.json -o alps.html`.
+  URL-encode the tag value (`feature-c%2B%2B`); a comma separates tags, so a
+  tag that contains one cannot be linked. A tag that no descriptor uses opens
+  the whole diagram.
 - **Data attributes** carry machine-readable relations: flows declare their
   `data-actor` and the features they span via `data-spans` (space-separated
   tag values).
